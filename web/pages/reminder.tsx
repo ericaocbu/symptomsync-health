@@ -59,6 +59,23 @@ interface Reminder {
 
 const ITEMS_PER_PAGE = 50;
 
+function combineLocalDateAndTime(
+  date: Date,
+  time: string,
+): Date | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+
+  if (!match) return null;
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+
+  const combined = new Date(date);
+  combined.setHours(hours, minutes, 0, 0);
+
+  return Number.isNaN(combined.getTime()) ? null : combined;
+}
+
 export default function MedicationReminders() {
   const router = useRouter();
 
@@ -77,13 +94,14 @@ export default function MedicationReminders() {
   const [medPage, setMedPage] = useState(1);
   const [totalMeds, setTotalMeds] = useState(0);
 
-  const broadcastChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const broadcastChannelRef =
+    useRef<ReturnType<typeof supabase.channel> | null>(null);
 
   const totalPages = Math.ceil(totalMeds / ITEMS_PER_PAGE);
 
   const sendBroadcast = (eventName: string, message: string) => {
     if (broadcastChannelRef.current) {
-      broadcastChannelRef.current.send({
+      void broadcastChannelRef.current.send({
         type: "broadcast",
         event: eventName,
         payload: { message },
@@ -101,7 +119,7 @@ export default function MedicationReminders() {
       } = await supabase.auth.getUser();
 
       if (userError || !user) {
-        router.push("/auth/login");
+        await router.push("/auth/login");
         return;
       }
 
@@ -129,7 +147,7 @@ export default function MedicationReminders() {
 
   // Fetch reminders whenever the current page changes.
   useEffect(() => {
-    fetchReminders();
+    void fetchReminders();
   }, [fetchReminders]);
 
   // Subscribe to notifications from other devices or tabs.
@@ -165,13 +183,13 @@ export default function MedicationReminders() {
         });
     }
 
-    subscribeToUserChannel();
+    void subscribeToUserChannel();
 
     return () => {
       cancelled = true;
 
       if (channel) {
-        supabase.removeChannel(channel);
+        void supabase.removeChannel(channel);
       }
 
       broadcastChannelRef.current = null;
@@ -201,19 +219,19 @@ export default function MedicationReminders() {
             filter: `user_profile_id=eq.${user.id}`,
           },
           () => {
-            fetchReminders();
+            void fetchReminders();
           },
         )
         .subscribe();
     }
 
-    subscribeToMedicationChanges();
+    void subscribeToMedicationChanges();
 
     return () => {
       cancelled = true;
 
       if (subscription) {
-        supabase.removeChannel(subscription);
+        void supabase.removeChannel(subscription);
       }
     };
   }, [fetchReminders]);
@@ -233,8 +251,18 @@ export default function MedicationReminders() {
 
     const medicationDate = new Date(medication.reminder_time);
 
-    setEditMedDate(medicationDate);
-    setEditMedTimePicker(medicationDate.toTimeString().slice(0, 5));
+    if (!Number.isNaN(medicationDate.getTime())) {
+      setEditMedDate(medicationDate);
+      setEditMedTimePicker(
+        `${String(medicationDate.getHours()).padStart(2, "0")}:${String(
+          medicationDate.getMinutes(),
+        ).padStart(2, "0")}`,
+      );
+    } else {
+      setEditMedDate(undefined);
+      setEditMedTimePicker("00:00");
+    }
+
     setEditMedRecurrence(medication.recurrence || "Daily");
   }
 
@@ -263,10 +291,12 @@ export default function MedicationReminders() {
       return;
     }
 
-    const dateString = format(editMedDate, "yyyy-MM-dd");
-    const combinedDateTime = new Date(`${dateString}T${editMedTimePicker}`);
+    const combinedDateTime = combineLocalDateAndTime(
+      editMedDate,
+      editMedTimePicker,
+    );
 
-    if (Number.isNaN(combinedDateTime.getTime())) {
+    if (!combinedDateTime) {
       toast.error("Please enter a valid date and time.");
       return;
     }
@@ -310,14 +340,22 @@ export default function MedicationReminders() {
   }
 
   function handleBellClick(reminder: Reminder) {
-    const takeTime = format(new Date(reminder.reminder_time), "PPP, h:mm a");
+    const reminderDate = new Date(reminder.reminder_time);
+
+    if (Number.isNaN(reminderDate.getTime())) {
+      toast.error("This medication reminder has an invalid date.");
+      return;
+    }
+
+    const takeTime = format(reminderDate, "PPP, h:mm a");
 
     toast(
       `Reminder: Do not forget to take ${reminder.medication_name} on ${takeTime}!`,
     );
   }
 
-  const startIndex = totalMeds > 0 ? (medPage - 1) * ITEMS_PER_PAGE + 1 : 0;
+  const startIndex =
+    totalMeds > 0 ? (medPage - 1) * ITEMS_PER_PAGE + 1 : 0;
 
   const endIndex = Math.min(medPage * ITEMS_PER_PAGE, totalMeds);
 
@@ -330,54 +368,60 @@ export default function MedicationReminders() {
           content="View and manage your medication reminders."
         />
       </Head>
-      <div className="min-h-screen bg-[#f7f8f8] text-[#27333b]">
+
+      <div className="min-h-screen bg-background text-foreground">
         <main className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 lg:py-10">
           {/* Page header */}
           <div className="mb-8">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <div className="mb-3 flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary text-primary">
                     <Pill size={19} />
                   </div>
-                  <span className="text-sm font-semibold tracking-wide text-[#587587]">
+
+                  <span className="text-sm font-semibold tracking-wide text-primary">
                     YOUR HEALTH RECORDS
                   </span>
                 </div>
 
-                <h1 className="text-3xl font-semibold tracking-tight text-[#27333b] sm:text-4xl">
+                <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
                   Your medications
                 </h1>
 
-                <p className="mt-2 max-w-xl text-sm leading-6 text-[#69747b] sm:text-base">
-                  Keep track of your medications and their reminder schedules in
-                  one place.
+                <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">
+                  Keep track of your medications and their reminder schedules
+                  in one place.
                 </p>
               </div>
 
               {!loading && (
-                <div className="flex items-center gap-2 self-start rounded-full border border-[#e4e8e9] bg-white px-4 py-2 text-sm text-[#587587] sm:self-auto">
+                <div className="flex items-center gap-2 self-start rounded-full border border-border bg-card px-4 py-2 text-sm text-primary sm:self-auto">
                   <Pill size={16} />
+
                   <span className="font-medium">
-                    {totalMeds} {totalMeds === 1 ? "medication" : "medications"}
+                    {totalMeds}{" "}
+                    {totalMeds === 1 ? "medication" : "medications"}
                   </span>
                 </div>
               )}
             </div>
           </div>
+
           {/* Medication list */}
-          <section className="rounded-2xl border border-[#e4e8e9] bg-white p-5 shadow-[0_2px_10px_rgba(39,51,59,0.03)] sm:p-7">
-            <div className="mb-6 flex flex-col gap-2 border-b border-[#edf0f1] pb-5 sm:flex-row sm:items-center sm:justify-between">
+          <section className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-7">
+            <div className="mb-6 flex flex-col gap-2 border-b border-border pb-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-[#27333b]">
+                <h2 className="text-lg font-semibold text-card-foreground">
                   Your medication schedule
                 </h2>
-                <p className="mt-1 text-sm text-[#7a858b]">
+
+                <p className="mt-1 text-sm text-muted-foreground">
                   Review your doses and update reminder details.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 self-start rounded-lg bg-[#f2f5f6] px-3 py-2 text-xs font-medium text-[#587587]">
+              <div className="flex items-center gap-2 self-start rounded-lg bg-secondary px-3 py-2 text-xs font-medium text-secondary-foreground">
                 <CalendarDays size={15} />
                 Reminder overview
               </div>
@@ -385,30 +429,31 @@ export default function MedicationReminders() {
 
             {loading ? (
               <div className="flex min-h-[240px] flex-col items-center justify-center gap-3">
-                <Loader2 className="h-8 w-8 animate-spin text-[#718b9b]" />
-                <p className="text-sm text-[#7a858b]">
+                <Loader2 className="h-8 w-8 animate-spin text-primary" />
+
+                <p className="text-sm text-muted-foreground">
                   Loading your medications...
                 </p>
               </div>
             ) : reminders.length === 0 ? (
               <div className="flex min-h-[280px] flex-col items-center justify-center px-4 py-10 text-center">
-                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#eaf0f3] text-[#587587]">
+                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-secondary text-primary">
                   <ClipboardList size={28} strokeWidth={1.6} />
                 </div>
 
-                <h3 className="text-lg font-semibold text-[#27333b]">
+                <h3 className="text-lg font-semibold text-foreground">
                   No medications yet
                 </h3>
 
-                <p className="mt-2 max-w-sm text-sm leading-6 text-[#7a858b]">
-                  Your medication reminders will appear here once they have been
-                  added to your account.
+                <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
+                  Your medication reminders will appear here once they have
+                  been added to your account.
                 </p>
 
                 <Button
                   variant="outline"
                   onClick={() => router.push("/home")}
-                  className="mt-5 rounded-full border-[#dce4e8] text-[#587587]"
+                  className="cursor-pointer mt-5 rounded-full border-border text-primary hover:bg-secondary hover:text-primary"
                 >
                   Return to dashboard
                 </Button>
@@ -422,34 +467,36 @@ export default function MedicationReminders() {
                   return (
                     <div
                       key={reminder.id}
-                      className="group flex flex-col gap-4 rounded-xl border border-[#e8ecee] bg-white p-4 transition-all duration-200 hover:border-[#cbd8df] sm:flex-row sm:items-center sm:justify-between sm:p-5"
+                      className="group flex flex-col gap-4 rounded-xl border border-border bg-card p-4 transition-colors duration-200 hover:border-primary/40 hover:bg-muted/30 sm:flex-row sm:items-center sm:justify-between sm:p-5"
                     >
                       <div className="flex min-w-0 items-start gap-4">
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#eaf0f3] text-[#587587]">
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary">
                           <Pill size={22} strokeWidth={1.7} />
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <h3 className="truncate text-base font-semibold text-[#27333b]">
+                          <h3 className="truncate text-base font-semibold text-card-foreground">
                             {reminder.medication_name}
                           </h3>
 
-                          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-[#69747b]">
+                          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
                             <span className="flex items-center gap-1.5">
-                              <Clock3 size={14} className="text-[#718b9b]" />
+                              <Clock3 size={14} className="text-primary" />
+
                               {validDate
                                 ? format(reminderDate, "PPP, h:mm a")
                                 : "Time not available"}
                             </span>
 
                             <span className="flex items-center gap-1.5">
-                              <Pill size={14} className="text-[#718b9b]" />
+                              <Pill size={14} className="text-primary" />
+
                               {reminder.dosage || "Dosage not specified"}
                             </span>
                           </div>
 
                           <div className="mt-3">
-                            <span className="inline-flex items-center rounded-full bg-[#f0f3f5] px-3 py-1 text-xs font-medium text-[#587587]">
+                            <span className="inline-flex items-center rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">
                               {reminder.recurrence ||
                                 "Recurrence not specified"}
                             </span>
@@ -458,7 +505,7 @@ export default function MedicationReminders() {
                       </div>
 
                       <TooltipProvider delayDuration={300}>
-                        <div className="flex items-center justify-end gap-2 border-t border-[#edf0f1] pt-3 sm:border-0 sm:pt-0">
+                        <div className="flex items-center justify-end gap-2 border-t border-border pt-3 sm:border-0 sm:pt-0">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
@@ -466,12 +513,15 @@ export default function MedicationReminders() {
                                 size="icon"
                                 aria-label="Show medication reminder"
                                 onClick={() => handleBellClick(reminder)}
-                                className="h-9 w-9 rounded-lg border-[#e4e8e9] text-[#587587] hover:border-[#cbd8df]"
+                                className="cursor-pointer h-9 w-9 rounded-lg border-border text-muted-foreground hover:border-primary/40 hover:bg-secondary hover:text-primary"
                               >
                                 <Bell size={16} />
                               </Button>
                             </TooltipTrigger>
-                            <TooltipContent>Show reminder</TooltipContent>
+
+                            <TooltipContent>
+                              Show reminder
+                            </TooltipContent>
                           </Tooltip>
 
                           <Tooltip>
@@ -481,12 +531,15 @@ export default function MedicationReminders() {
                                 size="icon"
                                 aria-label="Edit medication"
                                 onClick={() => openEditMedDialog(reminder)}
-                                className="h-9 w-9 rounded-lg border-[#e4e8e9] text-[#587587] hover:border-[#cbd8df]"
+                                className="cursor-pointer h-9 w-9 rounded-lg border-border text-muted-foreground hover:border-primary/40 hover:bg-secondary hover:text-primary"
                               >
                                 <Pencil size={16} />
                               </Button>
                             </TooltipTrigger>
-                            <TooltipContent>Edit medication</TooltipContent>
+
+                            <TooltipContent>
+                              Edit medication
+                            </TooltipContent>
                           </Tooltip>
                         </div>
                       </TooltipProvider>
@@ -498,14 +551,14 @@ export default function MedicationReminders() {
 
             {/* Pagination */}
             {!loading && totalPages > 1 && (
-              <div className="mt-6 flex flex-col gap-4 border-t border-[#edf0f1] pt-5 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm text-[#7a858b]">
+              <div className="mt-6 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-muted-foreground">
                   Showing{" "}
-                  <span className="font-medium text-[#27333b]">
+                  <span className="font-medium text-foreground">
                     {startIndex}–{endIndex}
                   </span>{" "}
                   of{" "}
-                  <span className="font-medium text-[#27333b]">
+                  <span className="font-medium text-foreground">
                     {totalMeds}
                   </span>{" "}
                   medications
@@ -517,13 +570,13 @@ export default function MedicationReminders() {
                     size="sm"
                     onClick={() => setMedPage((page) => Math.max(page - 1, 1))}
                     disabled={medPage <= 1}
-                    className="rounded-full border-[#e0e6e9] text-[#587587]"
+                    className="cursor-pointer rounded-full border-border text-primary hover:bg-secondary hover:text-primary"
                   >
                     <ChevronLeft size={16} />
                     Previous
                   </Button>
 
-                  <span className="whitespace-nowrap text-sm text-[#69747b]">
+                  <span className="whitespace-nowrap text-sm text-muted-foreground">
                     Page {medPage} of {totalPages}
                   </span>
 
@@ -534,7 +587,7 @@ export default function MedicationReminders() {
                       setMedPage((page) => Math.min(page + 1, totalPages))
                     }
                     disabled={medPage >= totalPages}
-                    className="rounded-full border-[#e0e6e9] text-[#587587]"
+                    className="cursor-pointer rounded-full border-border text-primary hover:bg-secondary hover:text-primary"
                   >
                     Next
                     <ChevronRight size={16} />
@@ -551,27 +604,27 @@ export default function MedicationReminders() {
               if (!open) closeEditDialog();
             }}
           >
-            <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-[#e4e8e9] bg-white p-5 sm:p-6">
-              {" "}
+            <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-border bg-card p-5 text-card-foreground sm:p-6">
               <DialogHeader>
-                <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-[#eaf0f3] text-[#587587]">
+                <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-secondary text-primary">
                   <Pill size={21} />
                 </div>
 
-                <DialogTitle className="text-xl font-semibold text-[#27333b]">
+                <DialogTitle className="text-xl font-semibold text-card-foreground">
                   Edit medication
                 </DialogTitle>
 
-                <DialogDescription className="text-sm leading-6 text-[#7a858b]">
+                <DialogDescription className="text-sm leading-6 text-muted-foreground">
                   Update the medication details and reminder schedule below.
                 </DialogDescription>
               </DialogHeader>
+
               <div className="grid gap-5 py-4">
                 {/* Medication name */}
                 <div className="space-y-2">
                   <Label
                     htmlFor="medication-name"
-                    className="text-sm font-medium text-[#40505a]"
+                    className="text-sm font-medium text-foreground"
                   >
                     Medication name
                   </Label>
@@ -581,7 +634,7 @@ export default function MedicationReminders() {
                     value={editMedName}
                     onChange={(event) => setEditMedName(event.target.value)}
                     placeholder="e.g. Medication name"
-                    className="h-11 rounded-xl border-[#e1e6e8] bg-white focus-visible:ring-[#718b9b]"
+                    className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                   />
                 </div>
 
@@ -589,7 +642,7 @@ export default function MedicationReminders() {
                 <div className="space-y-2">
                   <Label
                     htmlFor="medication-dosage"
-                    className="text-sm font-medium text-[#40505a]"
+                    className="text-sm font-medium text-foreground"
                   >
                     Dosage
                   </Label>
@@ -602,16 +655,18 @@ export default function MedicationReminders() {
                       max="1000"
                       step="0.1"
                       value={editMedDosage}
-                      onChange={(event) => setEditMedDosage(event.target.value)}
+                      onChange={(event) =>
+                        setEditMedDosage(event.target.value)
+                      }
                       placeholder="Amount"
-                      className="h-11 flex-1 rounded-xl border-[#e1e6e8] focus-visible:ring-[#718b9b]"
+                      className="h-11 flex-1 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                     />
 
                     <Select
                       value={editMedDosageUnit}
                       onValueChange={setEditMedDosageUnit}
                     >
-                      <SelectTrigger className="h-11 w-28 rounded-xl border-[#e1e6e8] focus:ring-[#718b9b]">
+                      <SelectTrigger className="h-11 w-28 rounded-xl border-input bg-background text-foreground focus:ring-ring">
                         <SelectValue placeholder="Unit" />
                       </SelectTrigger>
 
@@ -626,14 +681,14 @@ export default function MedicationReminders() {
 
                 {/* Schedule */}
                 <div className="space-y-3">
-                  <Label className="text-sm font-medium text-[#40505a]">
+                  <Label className="text-sm font-medium text-foreground">
                     Reminder schedule
                   </Label>
 
                   <div className="space-y-2">
                     <Label
                       htmlFor="medication-date"
-                      className="text-xs font-medium text-[#7a858b]"
+                      className="text-xs font-medium text-muted-foreground"
                     >
                       Date
                     </Label>
@@ -646,7 +701,7 @@ export default function MedicationReminders() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="text-xs font-medium text-[#7a858b]">
+                    <Label className="text-xs font-medium text-muted-foreground">
                       Time (24-hour format)
                     </Label>
 
@@ -661,7 +716,7 @@ export default function MedicationReminders() {
                 <div className="space-y-2">
                   <Label
                     htmlFor="medication-recurrence"
-                    className="text-sm font-medium text-[#40505a]"
+                    className="text-sm font-medium text-foreground"
                   >
                     Recurrence
                   </Label>
@@ -672,7 +727,7 @@ export default function MedicationReminders() {
                   >
                     <SelectTrigger
                       id="medication-recurrence"
-                      className="h-11 rounded-xl border-[#e1e6e8] focus:ring-[#718b9b]"
+                      className="h-11 rounded-xl border-input bg-background text-foreground focus:ring-ring"
                     >
                       <SelectValue placeholder="Select recurrence" />
                     </SelectTrigger>
@@ -687,12 +742,13 @@ export default function MedicationReminders() {
                   </Select>
                 </div>
               </div>
+
               <DialogFooter className="gap-2 sm:gap-2">
                 <Button
                   variant="outline"
                   onClick={closeEditDialog}
                   disabled={saving}
-                  className="rounded-full border-[#e0e6e9] text-[#69747b]"
+                  className="cursor-pointer rounded-full border-border text-muted-foreground hover:bg-secondary hover:text-foreground"
                 >
                   Cancel
                 </Button>
@@ -705,7 +761,7 @@ export default function MedicationReminders() {
                     !editMedDate ||
                     !editMedTimePicker
                   }
-                  className="rounded-full bg-[#405f73] px-6 text-white"
+                  className="cursor-pointer rounded-full bg-primary px-6 text-primary-foreground hover:bg-primary/90"
                 >
                   {saving ? (
                     <>
