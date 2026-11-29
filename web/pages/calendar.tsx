@@ -263,9 +263,10 @@ function normalizeIcsDate(value: string): string {
 }
 
 function parseIcs(icsText: string): ImportedEvent[] {
-  const events: ImportedEvent[] = [];
-  const lines = icsText.split(/\r?\n/);
+  const unfoldedText = icsText.replace(/\r?\n[ \t]/g, "");
+  const lines = unfoldedText.split(/\r?\n/);
 
+  const events: ImportedEvent[] = [];
   let currentEvent: Partial<ImportedEvent> = {};
   let insideEvent = false;
 
@@ -296,13 +297,18 @@ function parseIcs(icsText: string): ImportedEvent[] {
 
     if (!insideEvent) continue;
 
-    if (line.startsWith("SUMMARY:")) {
-      currentEvent.summary = unescapeIcsText(line.slice(8).trim());
-    } else if (line.startsWith("DTSTART")) {
-      const value = line.slice(line.indexOf(":") + 1).trim();
+    const separatorIndex = line.indexOf(":");
+
+    if (separatorIndex === -1) continue;
+
+    const property = line.slice(0, separatorIndex).split(";")[0];
+    const value = line.slice(separatorIndex + 1).trim();
+
+    if (property === "SUMMARY") {
+      currentEvent.summary = unescapeIcsText(value);
+    } else if (property === "DTSTART") {
       currentEvent.dtstart = normalizeIcsDate(value);
-    } else if (line.startsWith("DTEND")) {
-      const value = line.slice(line.indexOf(":") + 1).trim();
+    } else if (property === "DTEND") {
       currentEvent.dtend = normalizeIcsDate(value);
     }
   }
@@ -315,7 +321,6 @@ function parseIcs(icsText: string): ImportedEvent[] {
     return !Number.isNaN(date.getTime()) && date >= oneYearAgo;
   });
 }
-
 
 function combineLocalDateAndTime(
   date: Date,
@@ -335,7 +340,6 @@ function combineLocalDateAndTime(
 
   return Number.isNaN(result.getTime()) ? null : result;
 }
-
 
 export default function CalendarPage() {
   const router = useRouter();
@@ -393,7 +397,13 @@ export default function CalendarPage() {
         expandMedication(medication),
       );
 
-      const appointmentEvents = appointments.map(makeAppointmentEvent);
+      const appointmentEvents = appointments
+        .map(makeAppointmentEvent)
+        .filter(
+          (appointment) =>
+            !Number.isNaN(appointment.start.getTime()) &&
+            !Number.isNaN(appointment.end.getTime()),
+        );
 
       setEvents([...medicationEvents, ...appointmentEvents]);
     } catch (error) {
@@ -406,7 +416,7 @@ export default function CalendarPage() {
 
   const sendBroadcast = useCallback(
     (eventName: string, message: string) => {
-      broadcastChannelRef.current?.send({
+      void broadcastChannelRef.current?.send({
         type: "broadcast",
         event: eventName,
         payload: { message },
@@ -415,7 +425,6 @@ export default function CalendarPage() {
     [],
   );
 
-  // Load the signed-in user, fetch calendar data, and subscribe to changes.
   useEffect(() => {
     let cancelled = false;
     const channels: ReturnType<typeof supabase.channel>[] = [];
@@ -451,7 +460,9 @@ export default function CalendarPage() {
               filter: `user_profile_id=eq.${user.id}`,
             },
             () => {
-              void fetchAllData(user.id);
+              if (!cancelled) {
+                void fetchAllData(user.id);
+              }
             },
           )
           .subscribe();
@@ -467,7 +478,9 @@ export default function CalendarPage() {
               filter: `user_profile_id=eq.${user.id}`,
             },
             () => {
-              void fetchAllData(user.id);
+              if (!cancelled) {
+                void fetchAllData(user.id);
+              }
             },
           )
           .subscribe();
@@ -475,6 +488,7 @@ export default function CalendarPage() {
         channels.push(medicationChannel, appointmentChannel);
       } catch (error) {
         console.error("Error initializing calendar:", error);
+
         if (!cancelled) {
           setIsLoading(false);
           toast.error("Unable to load your calendar.");
@@ -486,41 +500,46 @@ export default function CalendarPage() {
 
     return () => {
       cancelled = true;
+
       channels.forEach((channel) => {
         void supabase.removeChannel(channel);
       });
     };
   }, [fetchAllData, router]);
 
-  // Subscribe to messages broadcast from the user's other sessions.
   useEffect(() => {
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | null = null;
 
     async function subscribeToUserChannel() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      try {
+        const {
+          data: { user },
+          error,
+        } = await supabase.auth.getUser();
 
-      if (cancelled || !user) return;
+        if (cancelled || error || !user) return;
 
-      channel = supabase.channel(`user-channel-${user.id}`, {
-        config: { broadcast: { self: false } },
-      });
+        channel = supabase.channel(`user-channel-${user.id}`, {
+          config: { broadcast: { self: false } },
+        });
 
-      broadcastChannelRef.current = channel;
+        broadcastChannelRef.current = channel;
 
-      channel
-        .on("broadcast", { event: "*" }, (payload) => {
-          const message = payload?.payload?.message;
+        channel
+          .on("broadcast", { event: "*" }, (payload) => {
+            const message = payload?.payload?.message;
 
-          if (typeof message === "string" && message.length > 0) {
-            toast.success(
-              `Update from another device: ${message.replace(/\./g, "")}`,
-            );
-          }
-        })
-        .subscribe();
+            if (typeof message === "string" && message.length > 0) {
+              toast.success(
+                `Update from another device: ${message.replace(/\./g, "")}`,
+              );
+            }
+          })
+          .subscribe();
+      } catch (error) {
+        console.error("Error subscribing to calendar broadcasts:", error);
+      }
     }
 
     void subscribeToUserChannel();
@@ -537,14 +556,16 @@ export default function CalendarPage() {
   }, []);
 
   function openAddDialog(type: EventType) {
+    const now = new Date();
+
     setAddType(type);
 
     if (type === "appointment") {
-      setNewApptDate(new Date());
-      setNewApptTime(format(new Date(), "HH:mm"));
+      setNewApptDate(now);
+      setNewApptTime(format(now, "HH:mm"));
     } else {
-      setNewMedDate(new Date());
-      setNewMedTime(format(new Date(), "HH:mm"));
+      setNewMedDate(now);
+      setNewMedTime(format(now, "HH:mm"));
     }
 
     setShowAddDialog(true);
@@ -565,10 +586,7 @@ export default function CalendarPage() {
       return;
     }
 
-    const localDate = combineLocalDateAndTime(
-      newApptDate,
-      newApptTime,
-    );
+    const localDate = combineLocalDateAndTime(newApptDate, newApptTime);
 
     if (!localDate) {
       toast.error("Please select a valid appointment date and time.");
@@ -610,10 +628,7 @@ export default function CalendarPage() {
       return;
     }
 
-    const localDate = combineLocalDateAndTime(
-      newMedDate,
-      newMedTime,
-    );
+    const localDate = combineLocalDateAndTime(newMedDate, newMedTime);
 
     if (!localDate) {
       toast.error("Please select a valid medication date and time.");
@@ -835,10 +850,10 @@ export default function CalendarPage() {
         sendBroadcast("med-delete", "A medication reminder was deleted.");
       });
 
+      const deletedCount = appointmentIds.size + medicationIds.size;
+
       toast.success(
-        `${appointmentIds.size + medicationIds.size} reminder${
-          appointmentIds.size + medicationIds.size === 1 ? "" : "s"
-        } deleted.`,
+        `${deletedCount} reminder${deletedCount === 1 ? "" : "s"} deleted.`,
       );
 
       setSelectedEventIds(new Set());
@@ -860,6 +875,7 @@ export default function CalendarPage() {
     const blob = new Blob([icsString], {
       type: "text/calendar;charset=utf-8",
     });
+
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
 
@@ -868,8 +884,8 @@ export default function CalendarPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
 
+    URL.revokeObjectURL(url);
     toast.success("Calendar export downloaded.");
   }
 
@@ -889,8 +905,8 @@ export default function CalendarPage() {
     setIsSaving(true);
 
     try {
-      const text = await file.text();
-      const importedEvents = parseIcs(text);
+      const fileText = await file.text();
+      const importedEvents = parseIcs(fileText);
 
       if (importedEvents.length === 0) {
         toast.error("No supported calendar events were found in this file.");
@@ -923,9 +939,13 @@ export default function CalendarPage() {
             calendar_sync_token: null,
           });
         } else {
+          const appointmentName = imported.summary.trim();
+
+          if (!appointmentName) continue;
+
           await createAppointmentReminder({
             user_profile_id: userId,
-            appointment_name: imported.summary.trim(),
+            appointment_name: appointmentName,
             date: startDate.toISOString(),
           });
         }
@@ -937,9 +957,7 @@ export default function CalendarPage() {
 
       if (importedCount > 0) {
         toast.success(
-          `${importedCount} calendar event${
-            importedCount === 1 ? "" : "s"
-          } imported.`,
+          `${importedCount} calendar event${importedCount === 1 ? "" : "s"} imported.`,
         );
       } else {
         toast.error("No valid events could be imported.");
@@ -958,10 +976,14 @@ export default function CalendarPage() {
     const isMedication = event.type === "medication";
 
     const style: CSSProperties = {
-      backgroundColor: isMedication ? "#e8eef2" : "#e9ebf2",
-      color: isMedication ? "#405f73" : "#555d79",
+      backgroundColor: isMedication
+        ? "var(--calendar-medication-bg)"
+        : "var(--calendar-appointment-bg)",
+      color: isMedication
+        ? "var(--calendar-medication-text)"
+        : "var(--calendar-appointment-text)",
       border: isSelected
-        ? "2px solid #405f73"
+        ? "2px solid var(--primary)"
         : "1px solid transparent",
       borderRadius: "7px",
       padding: "3px 6px",
@@ -1006,40 +1028,41 @@ export default function CalendarPage() {
         />
       </Head>
 
-      <div className="min-h-screen bg-[#f7f8f8] text-[#27333b]">
+      <div className="min-h-screen bg-background text-foreground">
         <main className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 lg:py-10">
           {/* Page header */}
           <div className="mb-8">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <div className="mb-3 flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
                     <CalendarDays size={19} />
                   </div>
-                  <span className="text-sm font-semibold tracking-wide text-[#587587]">
+
+                  <span className="text-sm font-semibold tracking-wide text-muted-foreground">
                     YOUR HEALTH RECORDS
                   </span>
                 </div>
 
-                <h1 className="text-3xl font-semibold tracking-tight text-[#27333b] sm:text-4xl">
+                <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
                   Your calendar
                 </h1>
 
-                <p className="mt-2 max-w-xl text-sm leading-6 text-[#69747b] sm:text-base">
+                <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">
                   Keep your appointments and medication reminders organized
                   in one place.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-2 rounded-full border border-[#e4e8e9] bg-white px-3.5 py-2 text-sm text-[#587587]">
+                <div className="flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground">
                   <Pill size={15} />
                   <span className="font-medium">
                     {medicationCount} medications
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 rounded-full border border-[#e4e8e9] bg-white px-3.5 py-2 text-sm text-[#626b83]">
+                <div className="flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground">
                   <CalendarDays size={15} />
                   <span className="font-medium">
                     {appointmentCount} appointments
@@ -1050,12 +1073,13 @@ export default function CalendarPage() {
           </div>
 
           {/* Calendar actions */}
-          <section className="mb-5 flex flex-col gap-4 rounded-2xl border border-[#e4e8e9] bg-white p-4 shadow-[0_2px_10px_rgba(39,51,59,0.03)] sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <section className="mb-5 flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div>
-              <h2 className="text-base font-semibold text-[#27333b]">
+              <h2 className="text-base font-semibold text-foreground">
                 Calendar overview
               </h2>
-              <p className="mt-1 text-sm text-[#7a858b]">
+
+              <p className="mt-1 text-sm text-muted-foreground">
                 Select a date to add a reminder, or select an event to edit it.
               </p>
             </div>
@@ -1063,7 +1087,7 @@ export default function CalendarPage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 onClick={() => openAddDialog("appointment")}
-                className="cursor-pointer rounded-full bg-[#405f73] px-4 text-white"
+                className="cursor-pointer rounded-full bg-primary px-4 text-primary-foreground hover:bg-primary/90"
               >
                 <Plus size={16} className="mr-1.5" />
                 Appointment
@@ -1072,7 +1096,7 @@ export default function CalendarPage() {
               <Button
                 onClick={() => openAddDialog("medication")}
                 variant="outline"
-                className="cursor-pointer rounded-full border-[#dce4e8] text-[#405f73]"
+                className="cursor-pointer rounded-full border-border text-foreground hover:bg-accent"
               >
                 <Pill size={16} className="mr-1.5" />
                 Medication
@@ -1081,7 +1105,7 @@ export default function CalendarPage() {
               <Button
                 onClick={() => setShowIcsDialog(true)}
                 variant="outline"
-                className="cursor-pointer rounded-full border-[#e4e8e9] text-[#69747b]"
+                className="cursor-pointer rounded-full border-border text-muted-foreground hover:bg-accent"
               >
                 <Download size={16} className="mr-1.5" />
                 Import / Export
@@ -1091,11 +1115,12 @@ export default function CalendarPage() {
 
           {/* Calendar legend and selection controls */}
           <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-xs font-medium text-[#69747b]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-xs font-medium text-muted-foreground">
               <span className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-sm bg-[#718b9b]" />
                 Medication
               </span>
+
               <span className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-sm bg-[#9298b0]" />
                 Appointment
@@ -1122,7 +1147,7 @@ export default function CalendarPage() {
                   setSelectMode((previous) => !previous);
                   setSelectedEventIds(new Set());
                 }}
-                className="cursor-pointer rounded-full border-[#e4e8e9] bg-white text-[#69747b]"
+                className="cursor-pointer rounded-full border-border bg-card text-muted-foreground hover:bg-accent"
               >
                 {selectMode ? (
                   <>
@@ -1140,12 +1165,12 @@ export default function CalendarPage() {
           </div>
 
           {/* Calendar */}
-          <section className="relative min-h-[620px] rounded-2xl border border-[#e4e8e9] bg-white p-3 shadow-[0_2px_10px_rgba(39,51,59,0.03)] sm:p-5">
+          <section className="relative min-h-[620px] rounded-2xl border border-border bg-card p-3 shadow-sm sm:p-5">
             {isLoading && (
-              <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-white/75">
+              <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-card/80">
                 <div className="flex flex-col items-center gap-3">
-                  <Loader2 className="h-8 w-8 animate-spin text-[#587587]" />
-                  <p className="text-sm text-[#69747b]">
+                  <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                  <p className="text-sm text-muted-foreground">
                     Loading your calendar...
                   </p>
                 </div>
@@ -1171,7 +1196,7 @@ export default function CalendarPage() {
             </div>
           </section>
 
-          <p className="mt-3 px-1 text-xs leading-5 text-[#899399]">
+          <p className="mt-3 px-1 text-xs leading-5 text-muted-foreground">
             Medication events are displayed according to their recurrence
             settings for the next 90 days. Select a medication event to edit or
             delete its reminder series.
@@ -1181,9 +1206,9 @@ export default function CalendarPage() {
 
       {/* Add reminder dialog */}
       <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-[#e4e8e9] bg-white p-5 sm:p-6">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-border bg-card p-5 text-foreground sm:p-6">
           <DialogHeader>
-            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
               {addType === "appointment" ? (
                 <CalendarDays size={19} />
               ) : (
@@ -1191,11 +1216,11 @@ export default function CalendarPage() {
               )}
             </div>
 
-            <DialogTitle className="text-xl font-semibold text-[#27333b]">
+            <DialogTitle className="text-xl font-semibold text-foreground">
               Add {addType === "appointment" ? "appointment" : "medication"}
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               {addType === "appointment"
                 ? "Add an upcoming appointment to your calendar."
                 : "Add a medication and choose when its reminder should appear."}
@@ -1205,21 +1230,23 @@ export default function CalendarPage() {
           {addType === "appointment" ? (
             <div className="grid gap-4 py-4">
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-[#40505a]">
+                <Label className="text-sm font-medium text-foreground">
                   Appointment name
                 </Label>
+
                 <Input
                   value={newApptName}
                   onChange={(event) => setNewApptName(event.target.value)}
                   placeholder="e.g. Annual check-up"
-                  className="h-11 rounded-xl border-[#e4e8e9] focus-visible:ring-[#718b9b]"
+                  className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                 />
               </div>
 
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-[#40505a]">
+                <Label className="text-sm font-medium text-foreground">
                   Date
                 </Label>
+
                 <DatePicker
                   value={newApptDate}
                   onChange={setNewApptDate}
@@ -1227,9 +1254,10 @@ export default function CalendarPage() {
               </div>
 
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-[#40505a]">
+                <Label className="text-sm font-medium text-foreground">
                   Time
                 </Label>
+
                 <CustomTimePicker
                   value={newApptTime}
                   onChange={setNewApptTime}
@@ -1239,22 +1267,24 @@ export default function CalendarPage() {
           ) : (
             <div className="grid gap-4 py-4">
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-[#40505a]">
+                <Label className="text-sm font-medium text-foreground">
                   Medication name
                 </Label>
+
                 <Input
                   value={newMedName}
                   onChange={(event) => setNewMedName(event.target.value)}
                   placeholder="e.g. Ibuprofen"
-                  className="h-11 rounded-xl border-[#e4e8e9] focus-visible:ring-[#718b9b]"
+                  className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                 />
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium text-[#40505a]">
+                  <Label className="text-sm font-medium text-foreground">
                     Date
                   </Label>
+
                   <DatePicker
                     value={newMedDate}
                     onChange={setNewMedDate}
@@ -1262,9 +1292,10 @@ export default function CalendarPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium text-[#40505a]">
+                  <Label className="text-sm font-medium text-foreground">
                     Time
                   </Label>
+
                   <CustomTimePicker
                     value={newMedTime}
                     onChange={setNewMedTime}
@@ -1273,9 +1304,10 @@ export default function CalendarPage() {
               </div>
 
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-[#40505a]">
+                <Label className="text-sm font-medium text-foreground">
                   Dosage
                 </Label>
+
                 <div className="flex gap-2">
                   <Input
                     type="number"
@@ -1286,16 +1318,17 @@ export default function CalendarPage() {
                       setNewMedDosage(event.target.value)
                     }
                     placeholder="e.g. 200"
-                    className="h-11 rounded-xl border-[#e4e8e9] focus-visible:ring-[#718b9b]"
+                    className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                   />
 
                   <Select
                     value={newMedDosageUnit}
                     onValueChange={setNewMedDosageUnit}
                   >
-                    <SelectTrigger className="h-11 w-28 rounded-xl border-[#e4e8e9]">
+                    <SelectTrigger className="h-11 w-28 rounded-xl border-input bg-background text-foreground">
                       <SelectValue placeholder="Unit" />
                     </SelectTrigger>
+
                     <SelectContent>
                       <SelectItem value="mg">mg</SelectItem>
                       <SelectItem value="ml">ml</SelectItem>
@@ -1306,16 +1339,18 @@ export default function CalendarPage() {
               </div>
 
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-[#40505a]">
+                <Label className="text-sm font-medium text-foreground">
                   Recurrence
                 </Label>
+
                 <Select
                   value={newMedRecurrence}
                   onValueChange={setNewMedRecurrence}
                 >
-                  <SelectTrigger className="h-11 rounded-xl border-[#e4e8e9]">
+                  <SelectTrigger className="h-11 rounded-xl border-input bg-background text-foreground">
                     <SelectValue placeholder="Choose a schedule" />
                   </SelectTrigger>
+
                   <SelectContent>
                     {recurrenceOptions.map((option) => (
                       <SelectItem
@@ -1336,7 +1371,7 @@ export default function CalendarPage() {
               variant="outline"
               onClick={() => setShowAddDialog(false)}
               disabled={isSaving}
-              className="cursor-pointer rounded-full border-[#e4e8e9]"
+              className="cursor-pointer rounded-full border-border"
             >
               Cancel
             </Button>
@@ -1353,7 +1388,7 @@ export default function CalendarPage() {
                   ? !newApptName.trim() || !newApptDate
                   : !newMedName.trim() || !newMedDate)
               }
-              className="cursor-pointer rounded-full bg-[#405f73] text-white"
+              className="cursor-pointer rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
             >
               {isSaving && (
                 <Loader2 size={15} className="mr-2 animate-spin" />
@@ -1371,9 +1406,9 @@ export default function CalendarPage() {
           if (!isSaving) setShowEventDialog(open);
         }}
       >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-[#e4e8e9] bg-white p-5 sm:p-6">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-border bg-card p-5 text-foreground sm:p-6">
           <DialogHeader>
-            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
               {dialogEvent?.type === "medication" ? (
                 <Pill size={19} />
               ) : (
@@ -1381,11 +1416,14 @@ export default function CalendarPage() {
               )}
             </div>
 
-            <DialogTitle className="text-xl font-semibold text-[#27333b]">
-              Edit {dialogEvent?.type === "medication" ? "medication" : "appointment"}
+            <DialogTitle className="text-xl font-semibold text-foreground">
+              Edit{" "}
+              {dialogEvent?.type === "medication"
+                ? "medication"
+                : "appointment"}
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               Update the reminder details or delete this reminder.
               {dialogEvent?.type === "medication" &&
                 " Changes apply to the entire medication series."}
@@ -1395,23 +1433,25 @@ export default function CalendarPage() {
           {dialogEvent && (
             <div className="grid gap-4 py-4">
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-[#40505a]">
+                <Label className="text-sm font-medium text-foreground">
                   {dialogEvent.type === "medication"
                     ? "Medication name"
                     : "Appointment name"}
                 </Label>
+
                 <Input
                   value={editTitle}
                   onChange={(event) => setEditTitle(event.target.value)}
-                  className="h-11 rounded-xl border-[#e4e8e9] focus-visible:ring-[#718b9b]"
+                  className="h-11 rounded-xl border-input bg-background text-foreground focus-visible:ring-ring"
                 />
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium text-[#40505a]">
+                  <Label className="text-sm font-medium text-foreground">
                     Date
                   </Label>
+
                   <DatePicker
                     value={editDate}
                     onChange={setEditDate}
@@ -1419,9 +1459,10 @@ export default function CalendarPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium text-[#40505a]">
+                  <Label className="text-sm font-medium text-foreground">
                     Time
                   </Label>
+
                   <CustomTimePicker
                     value={editTime}
                     onChange={setEditTime}
@@ -1432,9 +1473,10 @@ export default function CalendarPage() {
               {dialogEvent.type === "medication" && (
                 <>
                   <div className="space-y-2">
-                    <Label className="text-sm font-medium text-[#40505a]">
+                    <Label className="text-sm font-medium text-foreground">
                       Dosage
                     </Label>
+
                     <div className="flex gap-2">
                       <Input
                         type="number"
@@ -1445,16 +1487,17 @@ export default function CalendarPage() {
                           setEditMedDosage(event.target.value)
                         }
                         placeholder="e.g. 200"
-                        className="h-11 rounded-xl border-[#e4e8e9] focus-visible:ring-[#718b9b]"
+                        className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                       />
 
                       <Select
                         value={editMedDosageUnit}
                         onValueChange={setEditMedDosageUnit}
                       >
-                        <SelectTrigger className="h-11 w-28 rounded-xl border-[#e4e8e9]">
+                        <SelectTrigger className="h-11 w-28 rounded-xl border-input bg-background text-foreground">
                           <SelectValue placeholder="Unit" />
                         </SelectTrigger>
+
                         <SelectContent>
                           <SelectItem value="mg">mg</SelectItem>
                           <SelectItem value="ml">ml</SelectItem>
@@ -1465,16 +1508,18 @@ export default function CalendarPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="text-sm font-medium text-[#40505a]">
+                    <Label className="text-sm font-medium text-foreground">
                       Recurrence
                     </Label>
+
                     <Select
                       value={editMedRecurrence}
                       onValueChange={setEditMedRecurrence}
                     >
-                      <SelectTrigger className="h-11 rounded-xl border-[#e4e8e9]">
+                      <SelectTrigger className="h-11 rounded-xl border-input bg-background text-foreground">
                         <SelectValue placeholder="Choose a schedule" />
                       </SelectTrigger>
+
                       <SelectContent>
                         {recurrenceOptions.map((option) => (
                           <SelectItem
@@ -1497,7 +1542,7 @@ export default function CalendarPage() {
               variant="outline"
               onClick={requestDeleteEvent}
               disabled={isSaving}
-              className="cursor-pointer rounded-full border-[#eadada] text-[#a34d4d] hover:bg-[#fbf3f3] hover:text-[#923d3d]"
+              className="cursor-pointer rounded-full border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 size={15} className="mr-1.5" />
               Delete
@@ -1508,7 +1553,7 @@ export default function CalendarPage() {
                 variant="outline"
                 onClick={() => setShowEventDialog(false)}
                 disabled={isSaving}
-                className="cursor-pointer rounded-full border-[#e4e8e9]"
+                className="cursor-pointer rounded-full border-border"
               >
                 Cancel
               </Button>
@@ -1516,7 +1561,7 @@ export default function CalendarPage() {
               <Button
                 onClick={handleSaveEventEdits}
                 disabled={isSaving || !editTitle.trim() || !editDate}
-                className="cursor-pointer rounded-full bg-[#405f73] text-white hover:bg-[#324e60]"
+                className="cursor-pointer rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
               >
                 {isSaving ? (
                   <Loader2 size={15} className="mr-2 animate-spin" />
@@ -1537,17 +1582,17 @@ export default function CalendarPage() {
           if (!isSaving) setShowDeleteDialog(open);
         }}
       >
-        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border-[#e4e8e9] bg-white p-5 sm:p-6">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border-border bg-card p-5 text-foreground sm:p-6">
           <DialogHeader>
-            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-[#f8eeee] text-[#a34d4d]">
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
               <Trash2 size={18} />
             </div>
 
-            <DialogTitle className="text-lg font-semibold text-[#27333b]">
+            <DialogTitle className="text-lg font-semibold text-foreground">
               Delete reminder{deleteTargetIds.length === 1 ? "" : "s"}?
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               {deleteTargetIds.length === 1
                 ? "This will permanently delete this reminder."
                 : `This will permanently delete ${deleteTargetIds.length} selected calendar events. Medication events are deleted as complete reminder series.`}
@@ -1559,7 +1604,7 @@ export default function CalendarPage() {
               variant="outline"
               onClick={() => setShowDeleteDialog(false)}
               disabled={isSaving}
-              className="cursor-pointer rounded-full border-[#e4e8e9]"
+              className="cursor-pointer rounded-full border-border"
             >
               Cancel
             </Button>
@@ -1581,54 +1626,56 @@ export default function CalendarPage() {
 
       {/* ICS import/export dialog */}
       <Dialog open={showIcsDialog} onOpenChange={setShowIcsDialog}>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-[#e4e8e9] bg-white p-5 sm:p-6">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-border bg-card p-5 text-foreground sm:p-6">
           <DialogHeader>
-            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
               <Download size={19} />
             </div>
 
-            <DialogTitle className="text-xl font-semibold text-[#27333b]">
-              Calendar import & export
+            <DialogTitle className="text-xl font-semibold text-foreground">
+              Calendar import &amp; export
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               Transfer your SymptomSync reminders to or from another calendar
               application using an ICS file.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-3">
-            <div className="rounded-xl border border-[#e4e8e9] bg-[#fbfcfc] p-4">
-              <div className="mb-2 flex items-center gap-2 text-[#405f73]">
+            <div className="rounded-xl border border-border bg-muted/40 p-4">
+              <div className="mb-2 flex items-center gap-2 text-primary">
                 <Download size={17} />
-                <h3 className="font-semibold text-[#27333b]">
+
+                <h3 className="font-semibold text-foreground">
                   Export your calendar
                 </h3>
               </div>
 
-              <p className="mb-4 text-sm leading-6 text-[#69747b]">
+              <p className="mb-4 text-sm leading-6 text-muted-foreground">
                 Download your current calendar events as an ICS file. You can
                 import it into Google Calendar, Outlook, or Apple Calendar.
               </p>
 
               <Button
                 onClick={handleExportCalendar}
-                className="cursor-pointer rounded-full bg-[#405f73] text-white hover:bg-[#324e60]"
+                className="cursor-pointer rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
               >
                 <Download size={15} className="mr-2" />
                 Download ICS file
               </Button>
             </div>
 
-            <div className="rounded-xl border border-[#e4e8e9] bg-[#fbfcfc] p-4">
-              <div className="mb-2 flex items-center gap-2 text-[#405f73]">
+            <div className="rounded-xl border border-border bg-muted/40 p-4">
+              <div className="mb-2 flex items-center gap-2 text-primary">
                 <FileUp size={17} />
-                <h3 className="font-semibold text-[#27333b]">
+
+                <h3 className="font-semibold text-foreground">
                   Import a calendar
                 </h3>
               </div>
 
-              <p className="mb-4 text-sm leading-6 text-[#69747b]">
+              <p className="mb-4 text-sm leading-6 text-muted-foreground">
                 Select an ICS file exported from another calendar. Events
                 dated within the past year are imported. Events labeled
                 &quot;Med:&quot; or &quot;Medication:&quot; are treated as
@@ -1641,7 +1688,7 @@ export default function CalendarPage() {
                 accept=".ics,text/calendar"
                 onChange={handleImportCalendar}
                 disabled={isSaving}
-                className="cursor-pointer rounded-xl border-[#e4e8e9] bg-white file:mr-3 file:rounded-lg file:border-0 file:bg-[#e6edf2] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-[#405f73]"
+                className="cursor-pointer rounded-xl border-input bg-background text-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-secondary-foreground"
               />
             </div>
           </div>
@@ -1650,7 +1697,7 @@ export default function CalendarPage() {
             <Button
               variant="outline"
               onClick={() => setShowIcsDialog(false)}
-              className="cursor-pointer rounded-full border-[#e4e8e9]"
+              className="cursor-pointer rounded-full border-border"
             >
               Close
             </Button>
@@ -1661,12 +1708,25 @@ export default function CalendarPage() {
       <style jsx global>{`
         .symptomsync-calendar {
           min-width: 0;
-          color: #27333b;
+          color: var(--foreground);
           font-family: inherit;
+
+          --calendar-medication-bg: #e6edf2;
+          --calendar-medication-text: #405f73;
+          --calendar-appointment-bg: #e9ebf2;
+          --calendar-appointment-text: #555d79;
+        }
+
+        .dark .symptomsync-calendar {
+          --calendar-medication-bg: #344957;
+          --calendar-medication-text: #e3edf3;
+          --calendar-appointment-bg: #3c4057;
+          --calendar-appointment-text: #e9eaf4;
         }
 
         .symptomsync-calendar .rbc-calendar {
           min-height: 590px;
+          color: var(--foreground);
         }
 
         .symptomsync-calendar .rbc-toolbar {
@@ -1679,17 +1739,17 @@ export default function CalendarPage() {
         }
 
         .symptomsync-calendar .rbc-toolbar-label {
-          color: #27333b;
+          color: var(--foreground);
           font-size: 17px;
           font-weight: 650;
           text-align: center;
         }
 
         .symptomsync-calendar .rbc-toolbar button {
-          border: 1px solid #e4e8e9;
+          border: 1px solid var(--border);
           border-radius: 999px;
-          background: #fff;
-          color: #587587;
+          background: var(--card);
+          color: var(--muted-foreground);
           font-size: 12px;
           font-weight: 600;
           padding: 7px 12px;
@@ -1697,31 +1757,37 @@ export default function CalendarPage() {
         }
 
         .symptomsync-calendar .rbc-toolbar button:hover {
-          border-color: #cbd8df;
-          background: #f1f5f7;
-          color: #405f73;
+          border-color: var(--ring);
+          background: var(--accent);
+          color: var(--accent-foreground);
         }
 
         .symptomsync-calendar .rbc-toolbar button.rbc-active,
         .symptomsync-calendar .rbc-toolbar button.rbc-active:hover {
-          border-color: #405f73;
-          background: #405f73;
-          color: #fff;
+          border-color: var(--primary);
+          background: var(--primary);
+          color: var(--primary-foreground);
           box-shadow: none;
+        }
+
+        .symptomsync-calendar .rbc-toolbar button:focus-visible {
+          outline: 2px solid var(--ring);
+          outline-offset: 2px;
         }
 
         .symptomsync-calendar .rbc-month-view,
         .symptomsync-calendar .rbc-time-view,
         .symptomsync-calendar .rbc-agenda-view {
           overflow: hidden;
-          border: 1px solid #e8ecee;
+          border: 1px solid var(--border);
           border-radius: 12px;
+          background: var(--card);
         }
 
         .symptomsync-calendar .rbc-header {
-          border-bottom: 1px solid #e8ecee;
-          background: #fafbfb;
-          color: #69747b;
+          border-bottom: 1px solid var(--border);
+          background: var(--muted);
+          color: var(--muted-foreground);
           font-size: 11px;
           font-weight: 650;
           padding: 11px 4px;
@@ -1730,34 +1796,45 @@ export default function CalendarPage() {
         }
 
         .symptomsync-calendar .rbc-month-row {
-          border-top: 1px solid #edf0f1;
+          border-top: 1px solid var(--border);
         }
 
         .symptomsync-calendar .rbc-day-bg {
-          border-left: 1px solid #edf0f1;
+          border-left: 1px solid var(--border);
+          background: var(--card);
         }
 
         .symptomsync-calendar .rbc-off-range-bg {
-          background: #fafbfb;
+          background: var(--muted);
+          opacity: 0.55;
+        }
+
+        .symptomsync-calendar .rbc-off-range {
+          color: var(--muted-foreground);
+          opacity: 0.65;
         }
 
         .symptomsync-calendar .rbc-today {
-          background: #f1f5f7;
+          background: var(--accent);
         }
 
         .symptomsync-calendar .rbc-date-cell {
-          color: #69747b;
+          color: var(--muted-foreground);
           font-size: 12px;
           padding: 6px 7px;
         }
 
         .symptomsync-calendar .rbc-now .rbc-button-link {
-          color: #405f73;
+          color: var(--primary);
           font-weight: 750;
         }
 
+        .symptomsync-calendar .rbc-button-link {
+          color: var(--foreground);
+        }
+
         .symptomsync-calendar .rbc-show-more {
-          color: #587587;
+          color: var(--primary);
           font-size: 11px;
           font-weight: 650;
         }
@@ -1768,39 +1845,64 @@ export default function CalendarPage() {
         }
 
         .symptomsync-calendar .rbc-event:focus {
-          outline: 2px solid #718b9b;
+          outline: 2px solid var(--ring);
           outline-offset: 1px;
         }
 
+        .symptomsync-calendar .rbc-time-header,
         .symptomsync-calendar .rbc-time-header-content,
         .symptomsync-calendar .rbc-time-content,
-        .symptomsync-calendar .rbc-timeslot-group {
-          border-color: #edf0f1;
+        .symptomsync-calendar .rbc-timeslot-group,
+        .symptomsync-calendar .rbc-time-gutter,
+        .symptomsync-calendar .rbc-day-slot .rbc-time-slot {
+          border-color: var(--border);
         }
 
         .symptomsync-calendar .rbc-time-gutter,
         .symptomsync-calendar .rbc-label {
-          color: #899399;
+          color: var(--muted-foreground);
           font-size: 11px;
         }
 
         .symptomsync-calendar .rbc-current-time-indicator {
-          background-color: #718b9b;
+          background-color: var(--primary);
         }
 
         .symptomsync-calendar .rbc-agenda-table {
           border: 0;
+          color: var(--foreground);
+        }
+
+        .symptomsync-calendar .rbc-agenda-table tbody > tr > td {
+          border-top: 1px solid var(--border);
         }
 
         .symptomsync-calendar .rbc-agenda-date-cell,
         .symptomsync-calendar .rbc-agenda-time-cell {
-          color: #69747b;
+          color: var(--muted-foreground);
           font-size: 12px;
         }
 
         .symptomsync-calendar .rbc-agenda-event-cell {
-          color: #27333b;
+          color: var(--foreground);
           font-size: 13px;
+        }
+
+        .symptomsync-calendar .rbc-agenda-empty {
+          color: var(--muted-foreground);
+        }
+
+        .symptomsync-calendar .rbc-overlay {
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          background: var(--card);
+          color: var(--foreground);
+          box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+        }
+
+        .symptomsync-calendar .rbc-overlay-header {
+          border-bottom: 1px solid var(--border);
+          color: var(--foreground);
         }
 
         @media (max-width: 640px) {

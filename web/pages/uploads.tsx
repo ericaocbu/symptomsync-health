@@ -127,7 +127,7 @@ export default function DocumentsPage() {
       if (cancelled) return;
 
       if (!user) {
-        router.push("/auth/login");
+        void router.push("/auth/login");
         return;
       }
 
@@ -136,11 +136,10 @@ export default function DocumentsPage() {
       });
 
       channel
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .on("broadcast", { event: "*" }, (payload: any) => {
+        .on("broadcast", { event: "*" }, (payload) => {
           const message = payload?.payload?.message;
 
-          if (message) {
+          if (typeof message === "string" && message.trim()) {
             toast.success(
               `${message.replace(/\./g, "")} from another device or tab.`,
             );
@@ -170,7 +169,7 @@ export default function DocumentsPage() {
 
       if (!user) {
         toast.error("Please log in to view your documents.");
-        router.push("/auth/login");
+        void router.push("/auth/login");
         return true;
       }
 
@@ -511,26 +510,27 @@ export default function DocumentsPage() {
         />
       </Head>
 
-      <div className="min-h-screen bg-[#f7f8f8] text-[#27333b]">
+      <div className="min-h-screen bg-background text-foreground">
         <main className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 lg:py-10">
           {/* Page header */}
           <div className="mb-8">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <div className="mb-3 flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary text-primary">
                     <FolderOpen size={19} />
                   </div>
-                  <span className="text-sm font-semibold tracking-wide text-[#587587]">
+
+                  <span className="text-sm font-semibold tracking-wide text-primary">
                     YOUR HEALTH RECORDS
                   </span>
                 </div>
 
-                <h1 className="text-3xl font-semibold tracking-tight text-[#27333b] sm:text-4xl">
+                <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
                   Your documents
                 </h1>
 
-                <p className="mt-2 max-w-xl text-sm leading-6 text-[#69747b] sm:text-base">
+                <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">
                   Keep your health documents organized and accessible in one
                   place.
                 </p>
@@ -538,7 +538,7 @@ export default function DocumentsPage() {
 
               <Button
                 onClick={() => setDialogOpen(true)}
-                className="h-11 rounded-full bg-[#405f73] px-5 text-white shadow-sm transition-colors hover:bg-[#324e60]"
+                className="cursor-pointer h-11 rounded-full bg-primary px-5 text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
               >
                 <Plus size={17} className="mr-2" />
                 Upload document
@@ -547,18 +547,19 @@ export default function DocumentsPage() {
           </div>
 
           {/* Overview and actions */}
-          <section className="mb-6 rounded-2xl border border-[#e4e8e9] bg-white p-5 shadow-[0_2px_12px_rgba(39,51,59,0.03)] sm:p-6">
+          <section className="mb-6 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary">
                   <FileText size={23} />
                 </div>
 
                 <div>
-                  <p className="text-sm text-[#69747b]">
+                  <p className="text-sm text-muted-foreground">
                     Documents in your library
                   </p>
-                  <p className="mt-0.5 text-2xl font-semibold tabular-nums text-[#27333b]">
+
+                  <p className="mt-0.5 text-2xl font-semibold tabular-nums text-foreground">
                     {totalDocuments}
                   </p>
                 </div>
@@ -569,7 +570,7 @@ export default function DocumentsPage() {
                   variant="outline"
                   onClick={handleDownloadAll}
                   disabled={files.length === 0 || loadingFiles}
-                  className="h-10 rounded-full border-[#dce3e6] bg-white px-4 text-[#405f73] hover:bg-[#f5f7f8] hover:text-[#324e60]"
+                  className="cursor-pointer h-10 rounded-full border-border bg-background px-4 text-foreground hover:bg-secondary hover:text-foreground"
                 >
                   <Download size={16} className="mr-2" />
                   Download this page
@@ -579,7 +580,7 @@ export default function DocumentsPage() {
                   variant="outline"
                   onClick={() => setHealthDialogOpen(true)}
                   disabled={reportEligibleFiles.length === 0}
-                  className="h-10 rounded-full border-[#dce3e6] bg-white px-4 text-[#405f73] hover:bg-[#f5f7f8] hover:text-[#324e60]"
+                  className="cursor-pointer h-10 rounded-full border-border bg-background px-4 text-foreground hover:bg-secondary hover:text-foreground"
                 >
                   <HeartPulse size={16} className="mr-2" />
                   Create health report
@@ -589,13 +590,14 @@ export default function DocumentsPage() {
           </section>
 
           {/* Document library */}
-          <section className="overflow-hidden rounded-2xl border border-[#e4e8e9] bg-white shadow-[0_2px_12px_rgba(39,51,59,0.03)]">
-            <div className="flex flex-col gap-4 border-b border-[#edf0f1] p-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+            <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <div>
-                <h2 className="text-lg font-semibold text-[#27333b]">
+                <h2 className="text-lg font-semibold text-card-foreground">
                   Document library
                 </h2>
-                <p className="mt-1 text-sm text-[#69747b]">
+
+                <p className="mt-1 text-sm text-muted-foreground">
                   Browse, view, and manage your uploaded files.
                 </p>
               </div>
@@ -603,20 +605,21 @@ export default function DocumentsPage() {
               <div className="relative w-full sm:max-w-xs">
                 <Search
                   size={17}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#89949a]"
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
                 />
+
                 <Input
                   placeholder="Search documents..."
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  className="h-10 rounded-xl border-[#e4e8e9] bg-[#fafbfb] pl-10 pr-10 text-sm placeholder:text-[#9aa3a8] focus-visible:ring-[#718b9b]"
+                  className="h-10 rounded-xl border-input bg-background pl-10 pr-10 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                 />
 
                 {search && (
                   <button
                     onClick={() => setSearch("")}
                     aria-label="Clear search"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#89949a] hover:text-[#405f73]"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
                   >
                     <X size={15} />
                   </button>
@@ -625,7 +628,7 @@ export default function DocumentsPage() {
             </div>
 
             {/* Column labels */}
-            <div className="hidden grid-cols-[minmax(0,1fr)_140px_145px_130px] gap-4 border-b border-[#edf0f1] bg-[#fafbfb] px-6 py-3 text-xs font-semibold uppercase tracking-wide text-[#89949a] md:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_140px_145px_130px] gap-4 border-b border-border bg-muted/40 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground md:grid">
               <span>Document</span>
               <span>File type</span>
               <span>Date added</span>
@@ -635,14 +638,15 @@ export default function DocumentsPage() {
             <div>
               {loadingFiles ? (
                 <div className="flex min-h-[250px] flex-col items-center justify-center gap-3">
-                  <Loader2 className="h-7 w-7 animate-spin text-[#718b9b]" />
-                  <p className="text-sm text-[#69747b]">
+                  <Loader2 className="h-7 w-7 animate-spin text-primary" />
+
+                  <p className="text-sm text-muted-foreground">
                     Loading your documents...
                   </p>
                 </div>
               ) : filteredFiles.length === 0 ? (
                 <div className="flex min-h-[300px] flex-col items-center justify-center px-6 py-12 text-center">
-                  <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#e6edf2] text-[#587587]">
+                  <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-secondary text-primary">
                     {search ? (
                       <Search size={27} />
                     ) : (
@@ -650,11 +654,11 @@ export default function DocumentsPage() {
                     )}
                   </div>
 
-                  <h3 className="text-lg font-semibold text-[#27333b]">
+                  <h3 className="text-lg font-semibold text-foreground">
                     {search ? "No matching documents" : "Your library is empty"}
                   </h3>
 
-                  <p className="mt-2 max-w-sm text-sm leading-6 text-[#69747b]">
+                  <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
                     {search
                       ? "Try a different search term or clear your search to see your documents."
                       : "Upload health records, test results, or other important files to keep everything organized."}
@@ -664,14 +668,14 @@ export default function DocumentsPage() {
                     <Button
                       variant="outline"
                       onClick={() => setSearch("")}
-                      className="mt-5 rounded-full border-[#dce3e6] text-[#405f73] hover:bg-[#f5f7f8]"
+                      className="cursor-pointer mt-5 rounded-full border-border text-foreground hover:bg-secondary"
                     >
                       Clear search
                     </Button>
                   ) : (
                     <Button
                       onClick={() => setDialogOpen(true)}
-                      className="mt-5 rounded-full bg-[#405f73] px-5 text-white hover:bg-[#324e60]"
+                      className="cursor-pointer mt-5 rounded-full bg-primary px-5 text-primary-foreground hover:bg-primary/90"
                     >
                       <Upload size={16} className="mr-2" />
                       Upload your first document
@@ -686,18 +690,18 @@ export default function DocumentsPage() {
                     return (
                       <div
                         key={file.id}
-                        className="group grid grid-cols-1 gap-4 border-b border-[#edf0f1] px-5 py-5 transition-colors last:border-b-0 hover:bg-[#fafbfb] sm:px-6 md:grid-cols-[minmax(0,1fr)_140px_145px_130px] md:items-center"
+                        className="group grid grid-cols-1 gap-4 border-b border-border px-5 py-5 transition-colors last:border-b-0 hover:bg-muted/30 sm:px-6 md:grid-cols-[minmax(0,1fr)_140px_145px_130px] md:items-center"
                       >
                         {/* File name and tags */}
                         <div className="flex min-w-0 items-start gap-3">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e6edf2] text-[#587587]">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary">
                             <FileIcon size={20} />
                           </div>
 
                           <div className="min-w-0 flex-1">
                             <button
                               onClick={() => router.push(`/files/${file.id}`)}
-                              className="max-w-full truncate text-left text-sm font-semibold text-[#27333b] transition-colors hover:text-[#587587]"
+                              className="cursor-pointer max-w-full truncate text-left text-sm font-semibold text-foreground transition-colors hover:text-primary"
                             >
                               {file.filename}
                             </button>
@@ -707,7 +711,7 @@ export default function DocumentsPage() {
                                 {file.tags.map((tag, index) => (
                                   <span
                                     key={`${tag}-${index}`}
-                                    className="inline-flex items-center gap-1 rounded-full bg-[#f0f3f4] px-2.5 py-1 text-xs text-[#69747b]"
+                                    className="inline-flex items-center gap-1 rounded-full bg-secondary/70 px-2.5 py-1 text-xs text-secondary-foreground"
                                   >
                                     <Tag size={11} />
                                     {tag}
@@ -715,18 +719,21 @@ export default function DocumentsPage() {
                                 ))}
                               </div>
                             ) : (
-                              <p className="mt-1 text-xs text-[#9aa3a8]">
+                              <p className="mt-1 text-xs text-muted-foreground">
                                 No tags added
                               </p>
                             )}
 
-                            <div className="mt-2 flex items-center gap-1.5 text-xs text-[#89949a] md:hidden">
+                            <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
                               <CalendarDays size={13} />
+
                               {format(
                                 new Date(file.uploaded_at),
                                 "MMM d, yyyy",
                               )}
+
                               <span className="mx-1">·</span>
+
                               {getFileTypeLabel(file.file_type)}
                             </div>
                           </div>
@@ -734,17 +741,18 @@ export default function DocumentsPage() {
 
                         {/* File type */}
                         <div className="hidden md:block">
-                          <span className="inline-flex rounded-full bg-[#f0f3f4] px-3 py-1.5 text-xs font-medium text-[#69747b]">
+                          <span className="inline-flex rounded-full bg-secondary/70 px-3 py-1.5 text-xs font-medium text-secondary-foreground">
                             {getFileTypeLabel(file.file_type)}
                           </span>
                         </div>
 
                         {/* Date */}
-                        <div className="hidden items-center gap-2 text-sm text-[#69747b] md:flex">
+                        <div className="hidden items-center gap-2 text-sm text-muted-foreground md:flex">
                           <CalendarDays
                             size={15}
-                            className="shrink-0 text-[#89949a]"
+                            className="shrink-0 text-muted-foreground"
                           />
+
                           {format(
                             new Date(file.uploaded_at),
                             "MMM d, yyyy",
@@ -752,20 +760,25 @@ export default function DocumentsPage() {
                         </div>
 
                         {/* Actions */}
-                        <div className="flex items-center justify-end gap-1 border-t border-[#edf0f1] pt-3 md:border-0 md:pt-0">
+                        <div className="flex items-center justify-end gap-1 border-t border-border pt-3 md:border-0 md:pt-0">
                           <TooltipProvider delayDuration={300}>
                             <div className="flex items-center justify-end gap-1">
                               <Tooltip>
                                 <TooltipTrigger asChild>
                                   <button
-                                    onClick={() => router.push(`/files/${file.id}`)}
+                                    onClick={() =>
+                                      router.push(`/files/${file.id}`)
+                                    }
                                     aria-label={`View ${file.filename}`}
-                                    className="flex h-9 w-9 items-center justify-center rounded-lg text-[#69747b] transition-colors hover:bg-[#e6edf2] hover:text-[#405f73]"
+                                    className="cursor-pointer flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
                                   >
                                     <Eye size={17} />
                                   </button>
                                 </TooltipTrigger>
-                                <TooltipContent>View document</TooltipContent>
+
+                                <TooltipContent>
+                                  View document
+                                </TooltipContent>
                               </Tooltip>
 
                               <Tooltip>
@@ -773,25 +786,33 @@ export default function DocumentsPage() {
                                   <button
                                     onClick={() => openEditDialog(file)}
                                     aria-label={`Edit ${file.filename}`}
-                                    className="flex h-9 w-9 items-center justify-center rounded-lg text-[#69747b] transition-colors hover:bg-[#e6edf2] hover:text-[#405f73]"
+                                    className="cursor-pointer flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
                                   >
                                     <Edit3 size={16} />
                                   </button>
                                 </TooltipTrigger>
-                                <TooltipContent>Edit details</TooltipContent>
+
+                                <TooltipContent>
+                                  Edit details
+                                </TooltipContent>
                               </Tooltip>
 
                               <Tooltip>
                                 <TooltipTrigger asChild>
                                   <button
-                                    onClick={() => handleDownload(file.url, file.filename)}
+                                    onClick={() =>
+                                      handleDownload(file.url, file.filename)
+                                    }
                                     aria-label={`Download ${file.filename}`}
-                                    className="flex h-9 w-9 items-center justify-center rounded-lg text-[#69747b] transition-colors hover:bg-[#e6edf2] hover:text-[#405f73]"
+                                    className="cursor-pointer flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-primary"
                                   >
                                     <Download size={17} />
                                   </button>
                                 </TooltipTrigger>
-                                <TooltipContent>Download</TooltipContent>
+
+                                <TooltipContent>
+                                  Download
+                                </TooltipContent>
                               </Tooltip>
 
                               <Tooltip>
@@ -802,12 +823,15 @@ export default function DocumentsPage() {
                                       setConfirmDeleteDialogOpen(true);
                                     }}
                                     aria-label={`Delete ${file.filename}`}
-                                    className="flex h-9 w-9 items-center justify-center rounded-lg text-[#89949a] transition-colors hover:bg-red-50 hover:text-red-600"
+                                    className="cursor-pointer flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                                   >
                                     <Trash2 size={16} />
                                   </button>
                                 </TooltipTrigger>
-                                <TooltipContent>Delete document</TooltipContent>
+
+                                <TooltipContent>
+                                  Delete document
+                                </TooltipContent>
                               </Tooltip>
                             </div>
                           </TooltipProvider>
@@ -820,19 +844,20 @@ export default function DocumentsPage() {
 
               {/* Pagination */}
               {!loadingFiles && totalDocuments > 0 && (
-                <div className="flex flex-col gap-3 border-t border-[#edf0f1] bg-[#fafbfb] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                  <p className="text-sm text-[#69747b]">
+                <div className="flex flex-col gap-3 border-t border-border bg-muted/30 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                  <p className="text-sm text-muted-foreground">
                     Showing{" "}
-                    <span className="font-medium text-[#27333b]">
+                    <span className="font-medium text-foreground">
                       {startIndex}–{endIndex}
                     </span>{" "}
                     of{" "}
-                    <span className="font-medium text-[#27333b]">
+                    <span className="font-medium text-foreground">
                       {totalDocuments}
                     </span>{" "}
                     documents
+
                     {search && (
-                      <span className="ml-1 text-[#89949a]">
+                      <span className="ml-1 text-muted-foreground">
                         · {filteredFiles.length} matching on this page
                       </span>
                     )}
@@ -843,14 +868,16 @@ export default function DocumentsPage() {
                       variant="outline"
                       size="sm"
                       disabled={currentPage === 1}
-                      onClick={() => setCurrentPage((previous) => previous - 1)}
-                      className="h-9 rounded-full border-[#dce3e6] bg-white px-4 text-[#405f73] hover:bg-[#f0f3f4]"
+                      onClick={() =>
+                        setCurrentPage((previous) => previous - 1)
+                      }
+                      className="cursor-pointer h-9 rounded-full border-border bg-background px-4 text-foreground hover:bg-secondary"
                     >
                       <ChevronLeft size={16} className="mr-1" />
                       Previous
                     </Button>
 
-                    <span className="px-2 text-xs font-medium text-[#89949a]">
+                    <span className="px-2 text-xs font-medium text-muted-foreground">
                       Page {currentPage}
                     </span>
 
@@ -858,8 +885,10 @@ export default function DocumentsPage() {
                       variant="outline"
                       size="sm"
                       disabled={endIndex >= totalDocuments}
-                      onClick={() => setCurrentPage((previous) => previous + 1)}
-                      className="h-9 rounded-full border-[#dce3e6] bg-white px-4 text-[#405f73] hover:bg-[#f0f3f4]"
+                      onClick={() =>
+                        setCurrentPage((previous) => previous + 1)
+                      }
+                      className="cursor-pointer h-9 rounded-full border-border bg-background px-4 text-foreground hover:bg-secondary"
                     >
                       Next
                       <ChevronRight size={16} className="ml-1" />
@@ -870,7 +899,7 @@ export default function DocumentsPage() {
             </div>
           </section>
 
-          <p className="mt-6 text-center text-xs text-[#9aa3a8]">
+          <p className="mt-6 text-center text-xs text-muted-foreground">
             Your health documents, organized in one place.
           </p>
         </main>
@@ -893,17 +922,17 @@ export default function DocumentsPage() {
           }
         }}
       >
-        <DialogContent className="w-[calc(100%-2rem)] max-w-lg rounded-2xl border-[#e4e8e9] bg-white p-6">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-lg rounded-2xl border-border bg-card p-6 text-card-foreground">
           <DialogHeader>
-            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-secondary text-primary">
               <Upload size={20} />
             </div>
 
-            <DialogTitle className="text-xl font-semibold text-[#27333b]">
+            <DialogTitle className="text-xl font-semibold text-card-foreground">
               Upload a document
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               Add a health document to your personal library. You can give it
               a custom name and add tags to help keep it organized.
             </DialogDescription>
@@ -911,7 +940,7 @@ export default function DocumentsPage() {
 
           <div className="mt-5 space-y-5">
             <div>
-              <label className="mb-2 block text-sm font-medium text-[#27333b]">
+              <label className="mb-2 block text-sm font-medium text-foreground">
                 Choose a file
               </label>
 
@@ -921,11 +950,11 @@ export default function DocumentsPage() {
                 onChange={(event) =>
                   setFileToUpload(event.target.files?.[0] || null)
                 }
-                className="block w-full cursor-pointer rounded-xl border border-[#e4e8e9] bg-[#fafbfb] text-sm text-[#69747b] file:mr-4 file:cursor-pointer file:border-0 file:bg-[#e6edf2] file:px-4 file:py-3 file:text-sm file:font-medium file:text-[#405f73] hover:file:bg-[#dce6ed]"
+                className="block w-full cursor-pointer rounded-xl border border-input bg-background text-sm text-foreground file:mr-4 file:cursor-pointer file:border-0 file:bg-secondary file:px-4 file:py-3 file:text-sm file:font-medium file:text-secondary-foreground hover:file:bg-secondary/80"
               />
 
               {fileToUpload && (
-                <div className="mt-2 flex items-center gap-2 text-xs text-[#587587]">
+                <div className="mt-2 flex items-center gap-2 text-xs text-primary">
                   <FileText size={14} />
                   <span className="truncate">{fileToUpload.name}</span>
                 </div>
@@ -933,9 +962,9 @@ export default function DocumentsPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-[#27333b]">
+              <label className="mb-2 block text-sm font-medium text-foreground">
                 Custom filename
-                <span className="ml-1 font-normal text-[#89949a]">
+                <span className="ml-1 font-normal text-muted-foreground">
                   (optional)
                 </span>
               </label>
@@ -944,14 +973,14 @@ export default function DocumentsPage() {
                 placeholder="e.g. Annual blood work"
                 value={customFilename}
                 onChange={(event) => setCustomFilename(event.target.value)}
-                className="h-11 rounded-xl border-[#e4e8e9] bg-[#fafbfb] focus-visible:ring-[#718b9b]"
+                className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-[#27333b]">
+              <label className="mb-2 block text-sm font-medium text-foreground">
                 Tags
-                <span className="ml-1 font-normal text-[#89949a]">
+                <span className="ml-1 font-normal text-muted-foreground">
                   (optional)
                 </span>
               </label>
@@ -960,10 +989,10 @@ export default function DocumentsPage() {
                 placeholder="e.g. blood work, annual checkup"
                 value={tagsInput}
                 onChange={(event) => setTagsInput(event.target.value)}
-                className="h-11 rounded-xl border-[#e4e8e9] bg-[#fafbfb] focus-visible:ring-[#718b9b]"
+                className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
               />
 
-              <p className="mt-1.5 text-xs text-[#89949a]">
+              <p className="mt-1.5 text-xs text-muted-foreground">
                 Separate multiple tags with commas.
               </p>
             </div>
@@ -974,7 +1003,7 @@ export default function DocumentsPage() {
               variant="outline"
               onClick={() => setDialogOpen(false)}
               disabled={uploading}
-              className="h-10 rounded-full border-[#dce3e6] px-5 text-[#69747b]"
+              className="cursor-pointer h-10 rounded-full border-border bg-background px-5 text-foreground hover:bg-secondary"
             >
               Cancel
             </Button>
@@ -982,7 +1011,7 @@ export default function DocumentsPage() {
             <Button
               onClick={handleUpload}
               disabled={!fileToUpload || uploading}
-              className="h-10 rounded-full bg-[#405f73] px-5 text-white hover:bg-[#324e60]"
+              className="cursor-pointer h-10 rounded-full bg-primary px-5 text-primary-foreground hover:bg-primary/90"
             >
               {uploading ? (
                 <>
@@ -1002,17 +1031,17 @@ export default function DocumentsPage() {
 
       {/* Export health report dialog */}
       <Dialog open={healthDialogOpen} onOpenChange={setHealthDialogOpen}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-lg rounded-2xl border-[#e4e8e9] bg-white p-6">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-lg rounded-2xl border-border bg-card p-6 text-card-foreground">
           <DialogHeader>
-            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-secondary text-primary">
               <HeartPulse size={21} />
             </div>
 
-            <DialogTitle className="text-xl font-semibold text-[#27333b]">
+            <DialogTitle className="text-xl font-semibold text-card-foreground">
               Create a health report
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               Select the PDF and image documents you would like to combine into
               one downloadable report.
             </DialogDescription>
@@ -1028,8 +1057,8 @@ export default function DocumentsPage() {
                     key={file.id}
                     className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors ${
                       checked
-                        ? "border-[#9aafbd] bg-[#f1f5f7]"
-                        : "border-[#e8ecee] bg-white hover:bg-[#fafbfb]"
+                        ? "border-primary/40 bg-secondary"
+                        : "border-border bg-background hover:bg-muted/50"
                     }`}
                   >
                     <input
@@ -1042,29 +1071,32 @@ export default function DocumentsPage() {
                             : previous.filter((id) => id !== file.id),
                         );
                       }}
-                      className="h-4 w-4 accent-[#405f73]"
+                      className="h-4 w-4 accent-primary"
                     />
 
-                    <FileText size={18} className="shrink-0 text-[#587587]" />
+                    <FileText
+                      size={18}
+                      className="shrink-0 text-primary"
+                    />
 
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-[#27333b]">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                       {file.filename}
                     </span>
 
-                    <span className="shrink-0 text-xs text-[#89949a]">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {getFileTypeLabel(file.file_type)}
                     </span>
                   </label>
                 );
               })
             ) : (
-              <p className="rounded-xl bg-[#fafbfb] px-4 py-6 text-center text-sm text-[#69747b]">
+              <p className="rounded-xl bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">
                 No PDF or image documents are available on this page.
               </p>
             )}
           </div>
 
-          <p className="text-xs text-[#89949a]">
+          <p className="text-xs text-muted-foreground">
             {selectedForReport.length} document
             {selectedForReport.length === 1 ? "" : "s"} selected
           </p>
@@ -1074,7 +1106,7 @@ export default function DocumentsPage() {
               variant="outline"
               onClick={() => setHealthDialogOpen(false)}
               disabled={reportProcessing}
-              className="h-10 rounded-full border-[#dce3e6] px-5 text-[#69747b]"
+              className="cursor-pointer h-10 rounded-full border-border bg-background px-5 text-foreground hover:bg-secondary"
             >
               Cancel
             </Button>
@@ -1082,7 +1114,7 @@ export default function DocumentsPage() {
             <Button
               onClick={handleExportHealthReport}
               disabled={reportProcessing || selectedForReport.length === 0}
-              className="h-10 rounded-full bg-[#405f73] px-5 text-white hover:bg-[#324e60]"
+              className="cursor-pointer h-10 rounded-full bg-primary px-5 text-primary-foreground hover:bg-primary/90"
             >
               {reportProcessing ? (
                 <>
@@ -1113,24 +1145,24 @@ export default function DocumentsPage() {
           }
         }}
       >
-        <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-2xl border-[#e4e8e9] bg-white p-6">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-2xl border-border bg-card p-6 text-card-foreground">
           <DialogHeader>
-            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-[#e6edf2] text-[#405f73]">
+            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-secondary text-primary">
               <Edit3 size={19} />
             </div>
 
-            <DialogTitle className="text-xl font-semibold text-[#27333b]">
+            <DialogTitle className="text-xl font-semibold text-card-foreground">
               Edit document details
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               Update the name or tags associated with this document.
             </DialogDescription>
           </DialogHeader>
 
           <div className="mt-5 space-y-5">
             <div>
-              <label className="mb-2 block text-sm font-medium text-[#27333b]">
+              <label className="mb-2 block text-sm font-medium text-foreground">
                 Filename
               </label>
 
@@ -1138,12 +1170,12 @@ export default function DocumentsPage() {
                 value={editFilename}
                 onChange={(event) => setEditFilename(event.target.value)}
                 placeholder="Document filename"
-                className="h-11 rounded-xl border-[#e4e8e9] bg-[#fafbfb] focus-visible:ring-[#718b9b]"
+                className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-[#27333b]">
+              <label className="mb-2 block text-sm font-medium text-foreground">
                 Tags
               </label>
 
@@ -1151,10 +1183,10 @@ export default function DocumentsPage() {
                 value={editTagsInput}
                 onChange={(event) => setEditTagsInput(event.target.value)}
                 placeholder="e.g. lab results, checkup"
-                className="h-11 rounded-xl border-[#e4e8e9] bg-[#fafbfb] focus-visible:ring-[#718b9b]"
+                className="h-11 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
               />
 
-              <p className="mt-1.5 text-xs text-[#89949a]">
+              <p className="mt-1.5 text-xs text-muted-foreground">
                 Separate multiple tags with commas.
               </p>
             </div>
@@ -1165,7 +1197,7 @@ export default function DocumentsPage() {
               variant="outline"
               onClick={() => setEditDialogOpen(false)}
               disabled={savingEdit}
-              className="h-10 rounded-full border-[#dce3e6] px-5 text-[#69747b]"
+              className="cursor-pointer h-10 rounded-full border-border bg-background px-5 text-foreground hover:bg-secondary"
             >
               Cancel
             </Button>
@@ -1173,7 +1205,7 @@ export default function DocumentsPage() {
             <Button
               onClick={handleSaveEdit}
               disabled={savingEdit || !editFilename.trim()}
-              className="h-10 rounded-full bg-[#405f73] px-5 text-white hover:bg-[#324e60]"
+              className="cursor-pointer h-10 rounded-full bg-primary px-5 text-primary-foreground hover:bg-primary/90"
             >
               {savingEdit ? (
                 <>
@@ -1201,17 +1233,17 @@ export default function DocumentsPage() {
           }
         }}
       >
-        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border-[#e4e8e9] bg-white p-6">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border-border bg-card p-6 text-card-foreground">
           <DialogHeader>
-            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-red-50 text-red-600">
+            <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
               <Trash2 size={19} />
             </div>
 
-            <DialogTitle className="text-xl font-semibold text-[#27333b]">
+            <DialogTitle className="text-xl font-semibold text-card-foreground">
               Delete this document?
             </DialogTitle>
 
-            <DialogDescription className="text-sm leading-6 text-[#69747b]">
+            <DialogDescription className="text-sm leading-6 text-muted-foreground">
               This will remove the document from your library. This action
               cannot be undone.
             </DialogDescription>
@@ -1225,7 +1257,7 @@ export default function DocumentsPage() {
                 setFileToDelete(null);
               }}
               disabled={deleting}
-              className="h-10 rounded-full border-[#dce3e6] px-5 text-[#69747b]"
+              className="cursor-pointer h-10 rounded-full border-border bg-background px-5 text-foreground hover:bg-secondary"
             >
               Cancel
             </Button>
@@ -1234,7 +1266,7 @@ export default function DocumentsPage() {
               onClick={handleDelete}
               disabled={deleting}
               variant="destructive"
-              className="h-10 rounded-full px-5"
+              className="cursor-pointer h-10 rounded-full px-5"
             >
               {deleting ? (
                 <>
