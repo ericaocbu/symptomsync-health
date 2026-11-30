@@ -14,6 +14,7 @@ import {
   HeartPulse,
   Clock,
   Thermometer,
+  Plus,
 } from "lucide-react";
 import {
   MedicationReminder,
@@ -76,7 +77,6 @@ import {
 } from "chart.js";
 import { Line, Bar, Doughnut, Radar, PolarArea } from "react-chartjs-2";
 import Head from "next/head";
-import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -107,7 +107,7 @@ ChartJS.register(
  * @returns - A boolean indicating whether the element is in view
  */
 function useInView(
-  ref: React.RefObject<Element>,
+  ref: React.RefObject<Element | null>,
   rootMargin = "0px 0px -20% 0px",
 ): boolean {
   const [visible, setVisible] = React.useState(false);
@@ -147,8 +147,6 @@ function LazyChart({
   children: React.ReactNode;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
-  // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-  // @ts-ignore
   const show = useInView(ref);
 
   return (
@@ -161,51 +159,6 @@ function LazyChart({
     </div>
   );
 }
-
-const containerVariants = {
-  hidden: { opacity: 0, pointerEvents: "none" },
-  visible: {
-    opacity: 1,
-    pointerEvents: "auto",
-    transition: { when: "beforeChildren", staggerChildren: 0.1 },
-  },
-};
-
-const slideInLeft = {
-  hidden: { opacity: 0, x: -50 },
-  visible: {
-    opacity: 1,
-    x: 0,
-    transition: { duration: 0.6, ease: "easeOut" },
-  },
-};
-
-const fadeInUp = {
-  hidden: { opacity: 0, y: 20 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: "easeOut" } },
-};
-
-const cardContainerVariants = {
-  hidden: {},
-  visible: {
-    transition: {
-      staggerChildren: 0.15,
-    },
-  },
-};
-
-const cardVariants = {
-  hidden: { opacity: 0, y: 20 },
-  visible: (index: number) => ({
-    opacity: 1,
-    y: 0,
-    transition: {
-      delay: index * 0.1,
-      duration: 0.5,
-      ease: "easeOut",
-    },
-  }),
-};
 
 /**
  * Returns a friendly greeting based on the current hour of the day
@@ -228,6 +181,25 @@ function getGreetingParts(): { greeting: string; emoji: string } {
  */
 function safeDisplay(val: string | null | undefined): string {
   return val && val.trim() !== "" ? val : "N/A";
+}
+
+function getVitalValue(
+  vitals: unknown,
+  key: "heartRate" | "bloodPressure",
+): string {
+  try {
+    const parsed =
+      typeof vitals === "string" ? JSON.parse(vitals) : vitals;
+
+    if (parsed && typeof parsed === "object" && key in parsed) {
+      const value = (parsed as Record<string, unknown>)[key];
+      return typeof value === "string" && value.trim() ? value : "N/A";
+    }
+  } catch {
+    // Older or malformed records should still allow the details dialog to render.
+  }
+
+  return "N/A";
 }
 
 /**
@@ -342,10 +314,9 @@ export default function HomePage() {
     undefined,
   );
   const [editEndTimePicker, setEditEndTimePicker] = useState("00:00");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const channelRefs: any[] = [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const broadcastChannelRef = useRef<any>(null);
+  const channelRefs = useRef<ReturnType<typeof supabase.channel>[]>([]);
+  const broadcastChannelRef =
+    useRef<ReturnType<typeof supabase.channel> | null>(null);
   const router = useRouter();
   const [showDeleteLogDialog, setShowDeleteLogDialog] = useState(false);
   const [deleteLogId, setDeleteLogId] = useState<string | null>(null);
@@ -501,11 +472,11 @@ export default function HomePage() {
         .eq("id", user.id)
         .single();
 
+      if (!isMounted) return;
+
       if (profileData?.full_name) {
         setUserName(profileData.full_name);
       }
-
-      await fetchAllData(user.id);
 
       const medsChannel = supabase.channel("medicationChanges");
       medsChannel
@@ -541,11 +512,11 @@ export default function HomePage() {
             table: "medication_reminders",
           },
           () => {
-            fetchAllData(user.id);
+            if (isMounted) fetchAllData(user.id);
           },
         )
         .subscribe();
-      channelRefs.push(medsChannel);
+      channelRefs.current.push(medsChannel);
 
       const apptsChannel = supabase.channel("appointmentChanges");
       apptsChannel
@@ -581,11 +552,11 @@ export default function HomePage() {
             table: "appointment_reminders",
           },
           () => {
-            fetchAllData(user.id);
+            if (isMounted) fetchAllData(user.id);
           },
         )
         .subscribe();
-      channelRefs.push(apptsChannel);
+      channelRefs.current.push(apptsChannel);
 
       const logsChannel = supabase.channel("healthLogChanges");
       logsChannel
@@ -621,20 +592,21 @@ export default function HomePage() {
             table: "health_logs",
           },
           () => {
-            fetchAllData(user.id);
+            if (isMounted) fetchAllData(user.id);
           },
         )
         .subscribe();
-      channelRefs.push(logsChannel);
+      channelRefs.current.push(logsChannel);
     }
 
     init();
 
     return () => {
       isMounted = false;
-      channelRefs.forEach((ch) => {
-        supabase.removeChannel(ch);
+      channelRefs.current.forEach((ch) => {
+        void supabase.removeChannel(ch);
       });
+      channelRefs.current = [];
     };
   }, []);
 
@@ -650,40 +622,60 @@ export default function HomePage() {
    * for that change.
    */
   useEffect(() => {
+    let isActive = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
     async function subscribeToUserChannel() {
       const {
         data: { user },
       } = await supabase.auth.getUser();
 
+      if (!isActive) return;
+
       if (!user) {
-        router.push("/auth/login");
+        void router.push("/auth/login");
         return;
       }
 
-      const userChannelName = `user-channel-${user.id}`;
-      broadcastChannelRef.current = supabase.channel(userChannelName, {
+      channel = supabase.channel(`user-channel-${user.id}`, {
         config: { broadcast: { self: false } },
       });
-      const channel = broadcastChannelRef.current;
+      broadcastChannelRef.current = channel;
 
       channel
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .on("broadcast", { event: "*" }, (payload: any) => {
-          toast.success(
-            `Notification: ${payload.payload.message.replace(/\./g, "")} from another device or tab.`,
-          );
-        })
-        .subscribe((status: string) => {
-          console.log("User-specific channel status:", status);
-        });
+        .on("broadcast", { event: "*" }, (payload) => {
+          const message = (
+            payload as { payload?: { message?: unknown } }
+          ).payload?.message;
+          const readableMessage =
+            typeof message === "string" && message.trim()
+              ? message.replace(/\./g, "")
+              : "Your health information was updated";
 
-      return () => {
-        supabase.removeChannel(channel);
-        broadcastChannelRef.current = null;
-      };
+          if (isActive) {
+            toast.success(
+              `Notification: ${readableMessage} from another device or tab.`,
+            );
+          }
+        })
+        .subscribe((status) => {
+          if (isActive) {
+            console.log("User-specific channel status:", status);
+          }
+        });
     }
 
-    subscribeToUserChannel();
+    void subscribeToUserChannel();
+
+    return () => {
+      isActive = false;
+      if (channel) {
+        void supabase.removeChannel(channel);
+        if (broadcastChannelRef.current === channel) {
+          broadcastChannelRef.current = null;
+        }
+      }
+    };
   }, [router]);
 
   /**
@@ -1351,10 +1343,23 @@ export default function HomePage() {
   };
 
   const { theme, resolvedTheme } = useTheme();
-  const effectiveTheme = theme === "system" ? resolvedTheme : theme;
-  const tickColor = effectiveTheme === "dark" ? "#ffffff" : "#000000";
+  const [themeReady, setThemeReady] = useState(false);
+
+  useEffect(() => {
+    setThemeReady(true);
+  }, []);
+
+  const effectiveTheme = themeReady
+    ? theme === "system"
+      ? resolvedTheme
+      : theme
+    : "light";
+  const tickColor =
+    effectiveTheme === "dark" ? "#dce5e9" : "#52616b";
   const gridColor =
-    effectiveTheme === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)";
+    effectiveTheme === "dark"
+      ? "rgba(220,229,233,0.12)"
+      : "rgba(82,97,107,0.12)";
 
   const basePlugins = {
     legend: {
@@ -1463,317 +1468,268 @@ export default function HomePage() {
         <meta name="description" content="Your personal health dashboard." />
       </Head>
 
-      <motion.div
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        variants={containerVariants}
-        initial="hidden"
-        animate="visible"
-        className="relative p-6 md:p-8 flex-1 overflow-y-auto space-y-8"
-      >
-        <style jsx global>{`
-          html {
-            scroll-behavior: smooth;
-          }
-
-          html,
-          body {
-            overscroll-behavior: none;
-          }
-        `}</style>
-        {isLoading && (
-          <>
-            <div className="absolute inset-0 z-50 bg-background bg-opacity-50" />
-
-            <div
-              className="absolute left-1/2 z-50"
-              style={{ top: "50vh", transform: "translateX(-50%)" }}
-            >
-              <Loader2 className="w-16 h-16 text-primary animate-spin" />
+      <main className="min-h-screen bg-background text-foreground">
+        <div className="mx-auto w-full max-w-7xl space-y-7 px-5 py-8 sm:px-8 lg:py-10">
+          {/* Page heading */}
+          <section className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <div className="mb-3 flex items-center gap-2">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary text-primary">
+                  <HeartPulse size={19} />
+                </div>
+                <span className="text-sm font-semibold tracking-wide text-primary">
+                  YOUR HEALTH AT A GLANCE
+                </span>
+              </div>
+              <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+                {greeting}, {userName} {emoji}!
+              </h1>
+              <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">
+                Let&apos;s make today a little healthier. Keep track of your care,
+                notice patterns, and stay on top of what matters.
+              </p>
             </div>
-          </>
-        )}
 
-        <motion.div variants={slideInLeft}>
-          <h1 className="text-3xl font-bold mb-2">
-            {greeting}, {userName} {emoji}!
-          </h1>
-          <motion.p
-            variants={fadeInUp}
-            className="text-sm md:text-base text-foreground"
-          >
-            Let&apos;s make today a little healther ~
-          </motion.p>
-        </motion.div>
-
-        <div
-          className="flex flex-wrap gap-4"
-          style={{ animationDelay: "0.3s" }}
-        >
-          <Button
-            variant="default"
-            onClick={() => setAddMedOpen(true)}
-            className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
-          >
-            <Pill className="w-4 h-4" /> Add Medication
-          </Button>
-          <Button
-            variant="default"
-            onClick={() => setAddApptOpen(true)}
-            className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
-          >
-            <CalendarIcon className="w-4 h-4" /> Add Appointment
-          </Button>
-          <Button
-            variant="default"
-            onClick={() => setAddLogOpen(true)}
-            className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
-          >
-            <Heart className="w-4 h-4" /> Add Health Log
-          </Button>
-        </div>
-
-        <motion.div
-          variants={cardContainerVariants}
-          initial="hidden"
-          animate="visible"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
-        >
-          {[
-            { label: "Total Medications", value: totalMeds },
-            { label: "Total Appointments", value: totalAppointments },
-            { label: "Total Health Logs", value: totalLogs },
-          ].map((stat, idx) => (
-            <motion.div
-              key={stat.label}
-              custom={idx}
-              initial="hidden"
-              animate="visible"
-              variants={cardVariants}
-            >
-              <Card
-                key={stat.label}
-                className="bg-card border border-border rounded-lg p-4 pt-6 min-w-[280px] gap-0 text-center transition-all hover:shadow-xl hover:-translate-y-1 hover:scale-101"
-                style={getStaggerStyle(idx)}
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+              <Button
+                onClick={() => setAddMedOpen(true)}
+                className="h-11 cursor-pointer rounded-full bg-primary px-5 text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
               >
-                <CardHeader>
-                  <CardTitle className="text-xl font-semibold">
-                    {stat.label}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-bold">
-                    <AnimatedCounter value={stat.value} />
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          ))}
-        </motion.div>
+                <Pill size={16} className="mr-2" /> Add medication
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setAddApptOpen(true)}
+                className="h-11 cursor-pointer rounded-full border-border bg-background px-5 text-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <CalendarIcon size={16} className="mr-2" /> Add appointment
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setAddLogOpen(true)}
+                className="h-11 cursor-pointer rounded-full border-border bg-background px-5 text-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <Heart size={16} className="mr-2" /> Add health log
+              </Button>
+            </div>
+          </section>
 
-        <motion.div
-          custom={3}
-          initial="hidden"
-          animate="visible"
-          variants={cardVariants}
-        >
-          <Card className="bg-card border border-border rounded-lg min-w-[280px] w-full pt-4 transition-all hover:shadow-xl h-auto min-h-[450px] hover:-translate-y-1 hover:scale-101">
-            <CardHeader>
-              <CardTitle className="text-lg md:text-xl">
-                Overall Health Trend
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="relative w-full h-full">
+          {isLoading && (
+            <div className="flex items-center gap-3 rounded-2xl border border-border bg-card px-5 py-4 text-sm text-muted-foreground shadow-sm">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+              Updating your health dashboard...
+            </div>
+          )}
+
+          {/* Overview */}
+          <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {[
+              {
+                label: "Medications",
+                value: totalMeds,
+                description: "Medication reminders",
+                icon: Pill,
+              },
+              {
+                label: "Appointments",
+                value: totalAppointments,
+                description: "Upcoming and past visits",
+                icon: CalendarIcon,
+              },
+              {
+                label: "Health logs",
+                value: totalLogs,
+                description: "Personal health entries",
+                icon: HeartPulse,
+              },
+            ].map((stat) => {
+              const StatIcon = stat.icon;
+              return (
+                <Card
+                  key={stat.label}
+                  className="gap-0 rounded-2xl border border-border bg-card p-5 shadow-sm transition-shadow hover:shadow-md"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">
+                        {stat.label}
+                      </p>
+                      <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground tabular-nums">
+                        <AnimatedCounter value={stat.value} />
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {stat.description}
+                      </p>
+                    </div>
+                    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-secondary text-primary">
+                      <StatIcon size={21} />
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </section>
+
+          {/* Main trend */}
+          <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+            <div className="flex flex-col gap-1 border-b border-border px-5 py-5 sm:px-6">
+              <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                YOUR PROGRESS
+              </p>
+              <h2 className="text-lg font-semibold text-card-foreground sm:text-xl">
+                Overall health trend
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Follow how your recorded symptom severity changes over time.
+              </p>
+            </div>
+            <div className="p-5 sm:p-6">
               {severityLabels.length === 0 ? (
-                <p className="text-sm text-muted-foreground mt-2">
-                  No logs available for severity trend.
-                </p>
+                <div className="flex min-h-[250px] flex-col items-center justify-center rounded-xl bg-muted/30 px-6 py-10 text-center">
+                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-secondary text-primary">
+                    <HeartPulse size={22} />
+                  </div>
+                  <h3 className="font-semibold text-foreground">Your trend will appear here</h3>
+                  <p className="mt-1 max-w-sm text-sm leading-6 text-muted-foreground">
+                    Add a health log to start building a picture of your symptom severity over time.
+                  </p>
+                  <Button
+                    onClick={() => setAddLogOpen(true)}
+                    className="mt-4 h-10 cursor-pointer rounded-full bg-primary px-5 text-primary-foreground hover:bg-primary/90"
+                  >
+                    <Plus size={16} className="mr-2" /> Add health log
+                  </Button>
+                </div>
               ) : (
-                <div className="w-full h-[380px]">
+                <div className="h-[300px] w-full sm:h-[360px]">
                   <Line data={severityLineData} options={defaultChartOptions} />
                 </div>
               )}
-            </CardContent>
-          </Card>
-        </motion.div>
+            </div>
+          </section>
 
-        <motion.div
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
-          initial="hidden"
-          animate="visible"
-        >
-          <motion.div custom={0} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg pt-4 min-w-[280px] h-auto min-h-[330px] transition-all hover:shadow-xl hover:-translate-y-1 hover:scale-101">
-              <CardHeader>
-                <CardTitle>Appointments by Day</CardTitle>
-              </CardHeader>
-              <CardContent className="relative w-full h-full">
-                {apptLabels.length === 0 ? (
-                  <p className="text-sm text-muted-foreground mt-2">
-                    No appointments found.
-                  </p>
-                ) : (
-                  <div className="w-full h-[250px]">
-                    <LazyChart>
-                      <Bar
-                        data={appointmentsBarData}
-                        options={defaultChartOptions}
-                      />
-                    </LazyChart>
+          {/* Analytics */}
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-foreground sm:text-xl">
+                Health insights
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Explore patterns across your appointments, symptoms, mood, and medications.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {[
+                {
+                  title: "Appointments by day",
+                  empty: "No appointments found yet.",
+                  hasData: apptLabels.length > 0,
+                  chart: (
+                    <Bar data={appointmentsBarData} options={defaultChartOptions} />
+                  ),
+                },
+                {
+                  title: "Symptom distribution",
+                  empty: "No symptoms recorded yet.",
+                  hasData: doughnutLabels.length > 0,
+                  chart: (
+                    <Doughnut data={symptomDoughnutData} options={doughnutOptions} />
+                  ),
+                },
+                {
+                  title: "Mood distribution",
+                  empty: "No mood data recorded yet.",
+                  hasData: moodLabels.length > 0,
+                  chart: <Radar data={moodRadarData} options={radarOptions} />,
+                },
+                {
+                  title: "Severity distribution",
+                  empty: "No severity data found yet.",
+                  hasData: polarSeverityLabels.length > 0,
+                  chart: (
+                    <PolarArea data={severityPolarData} options={polarAreaOptions} />
+                  ),
+                },
+                {
+                  title: "Appointments by hour",
+                  empty: "No appointment hours to display.",
+                  hasData: appointments.length > 0,
+                  chart: (
+                    <Bar data={appointmentsHourBarData} options={defaultChartOptions} />
+                  ),
+                },
+                {
+                  title: "Medications by recurrence",
+                  empty: "No medications to display yet.",
+                  hasData: recurrenceLabels.length > 0,
+                  chart: (
+                    <Bar data={medicationRecurrenceData} options={defaultChartOptions} />
+                  ),
+                },
+              ].map((item) => (
+                <Card
+                  key={item.title}
+                  className="min-w-0 gap-0 rounded-2xl border border-border bg-card shadow-sm"
+                >
+                  <div className="border-b border-border px-5 py-4">
+                    <h3 className="font-semibold text-card-foreground">{item.title}</h3>
                   </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
+                  <CardContent className="p-5">
+                    {item.hasData ? (
+                      <div className="h-[245px] w-full">
+                        <LazyChart height={245}>{item.chart}</LazyChart>
+                      </div>
+                    ) : (
+                      <div className="flex h-[245px] flex-col items-center justify-center rounded-xl bg-muted/30 px-4 text-center">
+                        <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-secondary text-primary">
+                          <HeartPulse size={18} />
+                        </div>
+                        <p className="text-sm text-muted-foreground">{item.empty}</p>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </section>
 
-          <motion.div custom={1} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg pt-4 min-w-[280px] h-auto min-h-[330px] transition-all hover:shadow-xl hover:-translate-y-1 hover:scale-101">
-              <CardHeader>
-                <CardTitle>Symptom Distribution</CardTitle>
-              </CardHeader>
-              <CardContent className="relative w-full h-full">
-                {doughnutLabels.length === 0 ? (
-                  <p className="text-sm text-muted-foreground mt-2">
-                    No symptoms recorded.
-                  </p>
-                ) : (
-                  <div className="w-full h-[250px]">
-                    <LazyChart>
-                      <Doughnut
-                        data={symptomDoughnutData}
-                        options={doughnutOptions}
-                      />
-                    </LazyChart>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
+          {/* Personal records */}
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-foreground sm:text-xl">
+                Your health records
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Review and manage your medication reminders, appointments, and health logs.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
 
-          <motion.div custom={2} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg pt-4 min-w-[280px] h-auto min-h-[330px] transition-all hover:shadow-xl hover:-translate-y-1 hover:scale-101">
-              <CardHeader>
-                <CardTitle>Mood Distribution</CardTitle>
-              </CardHeader>
-              <CardContent className="relative w-full h-full">
-                {moodLabels.length === 0 ? (
-                  <p className="text-sm text-muted-foreground mt-2">
-                    No mood data recorded.
-                  </p>
-                ) : (
-                  <div className="w-full h-[250px]">
-                    <LazyChart>
-                      <Radar data={moodRadarData} options={radarOptions} />
-                    </LazyChart>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
-
-          <motion.div custom={3} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg pt-4 min-w-[280px] h-auto min-h-[330px] transition-all hover:shadow-xl hover:-translate-y-1 hover:scale-101">
-              <CardHeader>
-                <CardTitle>Severity Distribution</CardTitle>
-              </CardHeader>
-              <CardContent className="relative w-full h-full">
-                {polarSeverityLabels.length === 0 ? (
-                  <p className="text-sm text-muted-foreground mt-2">
-                    No severity data found.
-                  </p>
-                ) : (
-                  <div className="w-full h-[250px]">
-                    <LazyChart>
-                      <PolarArea
-                        data={severityPolarData}
-                        options={polarAreaOptions}
-                      />
-                    </LazyChart>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
-
-          <motion.div custom={4} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg pt-4 min-w-[280px] h-auto min-h-[330px] transition-all hover:shadow-xl hover:-translate-y-1 hover:scale-101">
-              <CardHeader>
-                <CardTitle>Appointments by Hour</CardTitle>
-              </CardHeader>
-              <CardContent className="relative w-full h-full">
-                {appointments.length === 0 ? (
-                  <p className="text-sm text-muted-foreground mt-2">
-                    No appointment hours found.
-                  </p>
-                ) : (
-                  <div className="w-full h-[250px]">
-                    <LazyChart>
-                      <Bar
-                        data={appointmentsHourBarData}
-                        options={defaultChartOptions}
-                      />
-                    </LazyChart>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
-
-          <motion.div custom={5} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg pt-4 min-w-[280px] h-auto min-h-[330px] transition-all hover:shadow-xl hover:-translate-y-1 hover:scale-101">
-              <CardHeader>
-                <CardTitle>Medications by Recurrence</CardTitle>
-              </CardHeader>
-              <CardContent className="relative w-full h-full">
-                {recurrenceLabels.length === 0 ? (
-                  <p className="text-sm text-muted-foreground mt-2">
-                    No medications to display.
-                  </p>
-                ) : (
-                  <div className="w-full h-[250px]">
-                    <LazyChart>
-                      <Bar
-                        data={medicationRecurrenceData}
-                        options={defaultChartOptions}
-                      />
-                    </LazyChart>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
-        </motion.div>
-
-        <motion.div
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
-          initial="hidden"
-          animate="visible"
-        >
-          <motion.div custom={0} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg min-w-[280px] transition-all hover:shadow-xl p-0">
-              <CardHeader className="mt-8 text-xl">
+          <div className="min-w-0">
+            <Card className="min-w-0 gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-sm">
+              <CardHeader className="border-b border-border px-5 py-5">
                 <CardTitle>Medications</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2 text-sm pb-4">
-                <div className="relative mb-4 mt-0">
+              <CardContent className="space-y-3 p-5 text-sm">
+                <div className="relative mb-4">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground" />
                   <Input
                     placeholder="Search medications…"
                     value={medSearch}
                     onChange={(e) => setMedSearch(e.target.value)}
-                    className="pl-10"
+                    className="h-10 rounded-xl border-input bg-background pl-10 text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                   />
                 </div>
 
                 {medsPageItems.map((med, idx) => (
                   <div
                     key={med.id}
-                    className="p-4 rounded-lg border border-gray-200 bg-background text-foreground shadow-sm hover:shadow-lg transition-transform duration-300 cursor-pointer mb-4"
+                    className="mb-3 cursor-pointer rounded-xl border border-border bg-background p-4 text-foreground shadow-none transition-colors hover:bg-muted/30 hover:shadow-sm"
                     style={getStaggerStyle(idx)}
                     onClick={() => setViewingMed(med)}
                   >
                     <div className="mb-3">
-                      <h3 className="text-lg font-semibold text-foreground0">
+                      <h3 className="text-lg font-semibold text-foreground">
                         💊 {safeDisplay(med.medication_name)}
                       </h3>
                     </div>
@@ -1815,7 +1771,7 @@ export default function HomePage() {
                           e.stopPropagation();
                           openEditMedDialog(med);
                         }}
-                        className="flex items-center hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                        className="h-9 cursor-pointer rounded-full px-3"
                       >
                         <Edit3 className="w-4 h-4 mr-1" /> View / Edit
                       </Button>
@@ -1827,7 +1783,7 @@ export default function HomePage() {
                           setDeleteMedId(med.id);
                           setShowDeleteMedDialog(true);
                         }}
-                        className="flex items-center hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                        className="h-9 cursor-pointer rounded-full px-3"
                       >
                         <Trash2 className="w-4 h-4 mr-1" /> Delete
                       </Button>
@@ -1835,12 +1791,12 @@ export default function HomePage() {
                   </div>
                 ))}
 
-                <div className="flex items-center justify-between py-2">
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-4">
                   <Button
                     size="sm"
                     onClick={() => setMedPage((p) => Math.max(p - 1, 1))}
                     disabled={medPage <= 1}
-                    className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                    className="h-9 cursor-pointer rounded-full border-border bg-background px-3 text-foreground hover:bg-secondary hover:text-foreground"
                   >
                     <ChevronLeft />
                     Previous
@@ -1858,7 +1814,7 @@ export default function HomePage() {
                       )
                     }
                     disabled={medPage >= Math.ceil(totalMeds / 30)}
-                    className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                    className="h-9 cursor-pointer rounded-full border-border bg-background px-3 text-foreground hover:bg-secondary hover:text-foreground"
                   >
                     Next
                     <ChevronRight />
@@ -1866,28 +1822,28 @@ export default function HomePage() {
                 </div>
               </CardContent>
             </Card>
-          </motion.div>
+          </div>
 
-          <motion.div custom={1} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg min-w-[280px] transition-all hover:shadow-xl p-0">
-              <CardHeader className="text-xl mt-8">
+          <div className="min-w-0">
+            <Card className="min-w-0 gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-sm">
+              <CardHeader className="border-b border-border px-5 py-5">
                 <CardTitle>Appointments</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2 text-sm pb-4">
-                <div className="relative mb-4 mt-0">
+              <CardContent className="space-y-3 p-5 text-sm">
+                <div className="relative mb-4">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground" />
                   <Input
                     placeholder="Search appointments…"
                     value={apptSearch}
                     onChange={(e) => setApptSearch(e.target.value)}
-                    className="pl-10"
+                    className="h-10 rounded-xl border-input bg-background pl-10 text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                   />
                 </div>
 
                 {apptPageItems.map((appt, idx) => (
                   <div
                     key={appt.id}
-                    className="p-4 rounded-lg border border-gray-200 bg-background shadow-sm hover:shadow-lg transition-transform duration-300 cursor-pointer mb-4"
+                    className="mb-3 cursor-pointer rounded-xl border border-border bg-background p-4 shadow-none transition-colors hover:bg-muted/30 hover:shadow-sm"
                     style={getStaggerStyle(idx)}
                     onClick={() => setViewingAppt(appt)}
                   >
@@ -1916,7 +1872,7 @@ export default function HomePage() {
                           e.stopPropagation();
                           openEditApptDialog(appt);
                         }}
-                        className="flex items-center px-3 py-1 hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                        className="h-9 cursor-pointer rounded-full px-3"
                       >
                         <Edit3 className="w-4 h-4 mr-1" /> View / Edit
                       </Button>
@@ -1928,7 +1884,7 @@ export default function HomePage() {
                           setDeleteApptId(appt.id);
                           setShowDeleteApptDialog(true);
                         }}
-                        className="flex items-center px-3 py-1 hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                        className="h-9 cursor-pointer rounded-full px-3"
                       >
                         <Trash2 className="w-4 h-4 mr-1" /> Delete
                       </Button>
@@ -1936,12 +1892,12 @@ export default function HomePage() {
                   </div>
                 ))}
 
-                <div className="flex items-center justify-between py-2">
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-4">
                   <Button
                     size="sm"
                     onClick={() => setApptPage((p) => Math.max(p - 1, 1))}
                     disabled={apptPage <= 1}
-                    className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                    className="h-9 cursor-pointer rounded-full border-border bg-background px-3 text-foreground hover:bg-secondary hover:text-foreground"
                   >
                     <ChevronLeft />
                     Previous
@@ -1959,7 +1915,7 @@ export default function HomePage() {
                       )
                     }
                     disabled={apptPage >= Math.ceil(totalAppointments / 50)}
-                    className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                    className="h-9 cursor-pointer rounded-full border-border bg-background px-3 text-foreground hover:bg-secondary hover:text-foreground"
                   >
                     Next
                     <ChevronRight />
@@ -1967,21 +1923,21 @@ export default function HomePage() {
                 </div>
               </CardContent>
             </Card>
-          </motion.div>
+          </div>
 
-          <motion.div custom={2} variants={cardVariants}>
-            <Card className="bg-card border border-border rounded-lg min-w-[280px] transition-all hover:shadow-xl p-0">
-              <CardHeader className="mt-8 text-xl">
+          <div className="min-w-0">
+            <Card className="min-w-0 gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-sm">
+              <CardHeader className="border-b border-border px-5 py-5">
                 <CardTitle>Health Logs</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2 text-sm pb-4 text-foreground">
+              <CardContent className="space-y-3 p-5 text-sm text-foreground">
                 <div className="relative mb-4">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground" />
                   <Input
                     placeholder="Search health logs…"
                     value={logSearch}
                     onChange={(e) => setLogSearch(e.target.value)}
-                    className="pl-10"
+                    className="h-10 rounded-xl border-input bg-background pl-10 text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                   />
                 </div>
 
@@ -2002,7 +1958,7 @@ export default function HomePage() {
                   return (
                     <div
                       key={log.id}
-                      className="p-6 rounded-xl border border-gray-200 bg-background shadow hover:shadow-xl transition-transform duration-300 cursor-pointer mb-6"
+                      className="mb-3 cursor-pointer rounded-xl border border-border bg-background p-4 shadow-none transition-colors hover:bg-muted/30 hover:shadow-sm"
                       style={getStaggerStyle(idx)}
                       onClick={() => setViewingLog(log)}
                     >
@@ -2016,13 +1972,7 @@ export default function HomePage() {
                         <div>
                           <p className="mb-2">
                             <span className="font-bold">Severity:</span>{" "}
-                            {log.severity !== undefined &&
-                            log.severity !== null &&
-                            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-                            // @ts-ignore
-                            log.severity !== ""
-                              ? log.severity
-                              : "N/A"}
+                            {log.severity != null ? log.severity : "N/A"}
                           </p>
                           <p className="mb-2">
                             <span className="font-bold">Mood:</span>{" "}
@@ -2110,7 +2060,7 @@ export default function HomePage() {
                             e.stopPropagation();
                             openEditLogDialog(log);
                           }}
-                          className="flex items-center px-3 py-1 hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                          className="h-9 cursor-pointer rounded-full px-3"
                         >
                           <Edit3 className="w-4 h-4 mr-1" /> View / Edit
                         </Button>
@@ -2122,7 +2072,7 @@ export default function HomePage() {
                             setDeleteLogId(log.id);
                             setShowDeleteLogDialog(true);
                           }}
-                          className="flex items-center px-3 py-1 hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                          className="h-9 cursor-pointer rounded-full px-3"
                         >
                           <Trash2 className="w-4 h-4 mr-1" /> Delete
                         </Button>
@@ -2131,12 +2081,12 @@ export default function HomePage() {
                   );
                 })}
 
-                <div className="flex items-center justify-between py-2">
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-4">
                   <Button
                     size="sm"
                     onClick={() => setLogPage((p) => Math.max(p - 1, 1))}
                     disabled={logPage <= 1}
-                    className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                    className="h-9 cursor-pointer rounded-full border-border bg-background px-3 text-foreground hover:bg-secondary hover:text-foreground"
                   >
                     <ChevronLeft />
                     Previous
@@ -2154,7 +2104,7 @@ export default function HomePage() {
                       )
                     }
                     disabled={logPage >= Math.ceil(totalLogs / 20)}
-                    className="hover:-translate-y-1 transition-transform duration-300 cursor-pointer"
+                    className="h-9 cursor-pointer rounded-full border-border bg-background px-3 text-foreground hover:bg-secondary hover:text-foreground"
                   >
                     Next
                     <ChevronRight />
@@ -2162,14 +2112,20 @@ export default function HomePage() {
                 </div>
               </CardContent>
             </Card>
-          </motion.div>
-        </motion.div>
+          </div>
+
+
+
+            </div>
+          </section>
+        </div>
+      </main>
 
         <Dialog open={addMedOpen} onOpenChange={setAddMedOpen}>
-          <DialogContent className="max-w-lg w-full max-h-[80vh] overflow-y-auto">
+          <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
             <DialogHeader>
-              <DialogTitle>Add New Medication</DialogTitle>
-              <DialogDescription>
+              <DialogTitle className="text-xl font-semibold text-card-foreground">Add New Medication</DialogTitle>
+              <DialogDescription className="text-sm leading-6 text-muted-foreground">
                 Fill out all fields to add a new medication reminder.
               </DialogDescription>
             </DialogHeader>
@@ -2199,7 +2155,7 @@ export default function HomePage() {
                     value={newMedDosageUnit}
                     onValueChange={setNewMedDosageUnit}
                   >
-                    <SelectTrigger className="w-full border border-input rounded px-2 py-1">
+                    <SelectTrigger className="h-11 w-full rounded-xl border-input bg-background text-foreground focus:ring-ring">
                       <SelectValue placeholder="Select unit" />
                     </SelectTrigger>
                     <SelectContent>
@@ -2236,7 +2192,7 @@ export default function HomePage() {
                   value={newMedRecurrence}
                   onValueChange={setNewMedRecurrence}
                 >
-                  <SelectTrigger className="w-full border border-input rounded px-2 py-1">
+                  <SelectTrigger className="h-11 w-full rounded-xl border-input bg-background text-foreground focus:ring-ring">
                     <SelectValue placeholder="Select recurrence" />
                   </SelectTrigger>
                   <SelectContent>
@@ -2270,10 +2226,10 @@ export default function HomePage() {
         </Dialog>
 
         <Dialog open={addApptOpen} onOpenChange={setAddApptOpen}>
-          <DialogContent className="max-w-lg w-full max-h-[80vh] overflow-y-auto">
+          <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
             <DialogHeader>
-              <DialogTitle>Add New Appointment</DialogTitle>
-              <DialogDescription>
+              <DialogTitle className="text-xl font-semibold text-card-foreground">Add New Appointment</DialogTitle>
+              <DialogDescription className="text-sm leading-6 text-muted-foreground">
                 Provide appointment info and date/time below.
               </DialogDescription>
             </DialogHeader>
@@ -2321,10 +2277,10 @@ export default function HomePage() {
         </Dialog>
 
         <Dialog open={addLogOpen} onOpenChange={setAddLogOpen}>
-          <DialogContent className="max-w-xl w-full max-h-[80vh] overflow-y-auto">
+          <DialogContent className="w-[calc(100%-2rem)] max-w-xl max-h-[85vh] overflow-y-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
             <DialogHeader>
-              <DialogTitle>Add New Health Log</DialogTitle>
-              <DialogDescription>
+              <DialogTitle className="text-xl font-semibold text-card-foreground">Add New Health Log</DialogTitle>
+              <DialogDescription className="text-sm leading-6 text-muted-foreground">
                 Record symptoms, mood, vitals, or any other health info.
               </DialogDescription>
             </DialogHeader>
@@ -2422,7 +2378,7 @@ export default function HomePage() {
                     value={hlMedIntakeUnit}
                     onValueChange={setHlMedIntakeUnit}
                   >
-                    <SelectTrigger className="w-full border border-input rounded px-2 py-1">
+                    <SelectTrigger className="h-11 w-full rounded-xl border-input bg-background text-foreground focus:ring-ring">
                       <SelectValue placeholder="Select unit" />
                     </SelectTrigger>
                     <SelectContent>
@@ -2522,10 +2478,10 @@ export default function HomePage() {
             open={Boolean(editingMed)}
             onOpenChange={() => setEditingMed(null)}
           >
-            <DialogContent className="max-w-lg w-full max-h-[80vh] overflow-y-auto">
+            <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
               <DialogHeader>
-                <DialogTitle>Edit Medication</DialogTitle>
-                <DialogDescription>
+                <DialogTitle className="text-xl font-semibold text-card-foreground">Edit Medication</DialogTitle>
+                <DialogDescription className="text-sm leading-6 text-muted-foreground">
                   Update all relevant fields.
                 </DialogDescription>
               </DialogHeader>
@@ -2553,7 +2509,7 @@ export default function HomePage() {
                       value={editMedDosageUnit}
                       onValueChange={setEditMedDosageUnit}
                     >
-                      <SelectTrigger className="w-full border border-input rounded px-2 py-1">
+                      <SelectTrigger className="h-11 w-full rounded-xl border-input bg-background text-foreground focus:ring-ring">
                         <SelectValue placeholder="Select unit" />
                       </SelectTrigger>
                       <SelectContent>
@@ -2590,7 +2546,7 @@ export default function HomePage() {
                     value={editMedRecurrence}
                     onValueChange={setEditMedRecurrence}
                   >
-                    <SelectTrigger className="w-full border border-input rounded px-2 py-1">
+                    <SelectTrigger className="h-11 w-full rounded-xl border-input bg-background text-foreground focus:ring-ring">
                       <SelectValue placeholder="Select recurrence" />
                     </SelectTrigger>
                     <SelectContent>
@@ -2629,10 +2585,10 @@ export default function HomePage() {
             open={Boolean(editingAppt)}
             onOpenChange={() => setEditingAppt(null)}
           >
-            <DialogContent className="max-w-lg w-full max-h-[80vh] overflow-y-auto">
+            <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
               <DialogHeader>
-                <DialogTitle>Edit Appointment</DialogTitle>
-                <DialogDescription>
+                <DialogTitle className="text-xl font-semibold text-card-foreground">Edit Appointment</DialogTitle>
+                <DialogDescription className="text-sm leading-6 text-muted-foreground">
                   Update appointment details.
                 </DialogDescription>
               </DialogHeader>
@@ -2684,10 +2640,10 @@ export default function HomePage() {
             open={Boolean(editingLog)}
             onOpenChange={() => setEditingLog(null)}
           >
-            <DialogContent className="max-w-xl w-full max-h-[80vh] overflow-y-auto">
+            <DialogContent className="w-[calc(100%-2rem)] max-w-xl max-h-[85vh] overflow-y-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
               <DialogHeader>
-                <DialogTitle>Edit Health Log</DialogTitle>
-                <DialogDescription>
+                <DialogTitle className="text-xl font-semibold text-card-foreground">Edit Health Log</DialogTitle>
+                <DialogDescription className="text-sm leading-6 text-muted-foreground">
                   Update all relevant fields.
                 </DialogDescription>
               </DialogHeader>
@@ -2719,7 +2675,7 @@ export default function HomePage() {
                     value={editMood ?? undefined}
                     onValueChange={setEditMood}
                   >
-                    <SelectTrigger className="w-full border border-input rounded px-2 py-1">
+                    <SelectTrigger className="h-11 w-full rounded-xl border-input bg-background text-foreground focus:ring-ring">
                       <SelectValue placeholder="Select mood" />
                     </SelectTrigger>
                     <SelectContent>
@@ -2785,7 +2741,7 @@ export default function HomePage() {
                       value={editMedIntakeUnit}
                       onValueChange={setEditMedIntakeUnit}
                     >
-                      <SelectTrigger className="w-full border border-input rounded px-2 py-1">
+                      <SelectTrigger className="h-11 w-full rounded-xl border-input bg-background text-foreground focus:ring-ring">
                         <SelectValue placeholder="Select unit" />
                       </SelectTrigger>
                       <SelectContent>
@@ -2884,10 +2840,10 @@ export default function HomePage() {
           open={showDeleteLogDialog}
           onOpenChange={(open) => !open && setShowDeleteLogDialog(false)}
         >
-          <DialogContent className="max-w-sm w-full">
+          <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border-border bg-card p-6 text-card-foreground">
             <DialogHeader>
-              <DialogTitle>Confirm Delete Health Log</DialogTitle>
-              <DialogDescription>
+              <DialogTitle className="text-xl font-semibold text-card-foreground">Confirm Delete Health Log</DialogTitle>
+              <DialogDescription className="text-sm leading-6 text-muted-foreground">
                 Are you sure you want to delete this health log?
               </DialogDescription>
             </DialogHeader>
@@ -2919,10 +2875,10 @@ export default function HomePage() {
           open={showDeleteMedDialog}
           onOpenChange={(open) => !open && setShowDeleteMedDialog(false)}
         >
-          <DialogContent className="max-w-sm w-full">
+          <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border-border bg-card p-6 text-card-foreground">
             <DialogHeader>
-              <DialogTitle>Confirm Delete Medication</DialogTitle>
-              <DialogDescription>
+              <DialogTitle className="text-xl font-semibold text-card-foreground">Confirm Delete Medication</DialogTitle>
+              <DialogDescription className="text-sm leading-6 text-muted-foreground">
                 Are you sure you want to delete this medication reminder? This
                 will remove all associated events.
               </DialogDescription>
@@ -2955,10 +2911,10 @@ export default function HomePage() {
           open={showDeleteApptDialog}
           onOpenChange={(open) => !open && setShowDeleteApptDialog(false)}
         >
-          <DialogContent className="max-w-sm w-full">
+          <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border-border bg-card p-6 text-card-foreground">
             <DialogHeader>
-              <DialogTitle>Confirm Delete Appointment</DialogTitle>
-              <DialogDescription>
+              <DialogTitle className="text-xl font-semibold text-card-foreground">Confirm Delete Appointment</DialogTitle>
+              <DialogDescription className="text-sm leading-6 text-muted-foreground">
                 Are you sure you want to delete this appointment?
               </DialogDescription>
             </DialogHeader>
@@ -2988,13 +2944,13 @@ export default function HomePage() {
 
         {viewingMed && (
           <Dialog open onOpenChange={() => setViewingMed(null)}>
-            <DialogContent className="max-w-sm mx-auto">
+            <DialogContent className="w-[calc(100%-2rem)] max-w-sm mx-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
               <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
+                <DialogTitle className="flex items-center gap-2 text-xl font-semibold text-card-foreground">
                   <Pill className="w-5 h-5 text-indigo-600" />
                   Medication Details
                 </DialogTitle>
-                <DialogDescription className="text-foreground text-left">
+                <DialogDescription className="text-left text-sm leading-6 text-muted-foreground">
                   A summary of this reminder.
                 </DialogDescription>
               </DialogHeader>
@@ -3007,7 +2963,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-gray-600" />
+                  <Clock className="w-5 h-5 text-muted-foreground" />
                   <span>
                     <strong>Dosage:</strong> {safeDisplay(viewingMed.dosage)}
                   </span>
@@ -3031,7 +2987,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <CalendarIcon className="w-5 h-5 text-gray-400" />
+                  <CalendarIcon className="w-5 h-5 text-muted-foreground" />
                   <span>
                     <strong>Created:</strong>{" "}
                     {new Date(viewingMed.created_at).toLocaleString()}
@@ -3053,13 +3009,13 @@ export default function HomePage() {
 
         {viewingAppt && (
           <Dialog open onOpenChange={() => setViewingAppt(null)}>
-            <DialogContent className="max-w-sm mx-auto">
+            <DialogContent className="w-[calc(100%-2rem)] max-w-sm mx-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
               <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
+                <DialogTitle className="flex items-center gap-2 text-xl font-semibold text-card-foreground">
                   <CalendarIcon className="w-5 h-5 text-blue-600" />
                   Appointment Details
                 </DialogTitle>
-                <DialogDescription className="text-foreground text-left">
+                <DialogDescription className="text-left text-sm leading-6 text-muted-foreground">
                   A summary of this appointment.
                 </DialogDescription>
               </DialogHeader>
@@ -3079,7 +3035,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-gray-600" />
+                  <Clock className="w-5 h-5 text-muted-foreground" />
                   <span>
                     <strong>Time:</strong>{" "}
                     {new Date(viewingAppt.date).toLocaleTimeString([], {
@@ -3089,7 +3045,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <CalendarIcon className="w-5 h-5 text-gray-400" />
+                  <CalendarIcon className="w-5 h-5 text-muted-foreground" />
                   <span>
                     <strong>Created:</strong>{" "}
                     {new Date(viewingAppt.date).toLocaleString()}
@@ -3111,13 +3067,13 @@ export default function HomePage() {
 
         {viewingLog && (
           <Dialog open onOpenChange={() => setViewingLog(null)}>
-            <DialogContent className="max-w-md mx-auto">
+            <DialogContent className="w-[calc(100%-2rem)] max-w-md mx-auto rounded-2xl border-border bg-card p-6 text-card-foreground">
               <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
+                <DialogTitle className="flex items-center gap-2 text-xl font-semibold text-card-foreground">
                   <HeartPulse className="w-5 h-5 text-red-500" />
                   Health Log Details
                 </DialogTitle>
-                <DialogDescription className="text-foreground text-left">
+                <DialogDescription className="text-left text-sm leading-6 text-muted-foreground">
                   A summary of your selected entry.
                 </DialogDescription>
               </DialogHeader>
@@ -3147,18 +3103,14 @@ export default function HomePage() {
                       <Heart className="w-5 h-5 text-red-600" />
                       <span>
                         <strong>Heart Rate:</strong>{" "}
-                        {typeof viewingLog.vitals === "string"
-                          ? JSON.parse(viewingLog.vitals).heartRate
-                          : viewingLog.vitals.heartRate || "N/A"}
+                        {getVitalValue(viewingLog.vitals, "heartRate")}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Pill className="w-5 h-5 text-green-600" />
                       <span>
                         <strong>Blood Pressure:</strong>{" "}
-                        {typeof viewingLog.vitals === "string"
-                          ? JSON.parse(viewingLog.vitals).bloodPressure
-                          : viewingLog.vitals.bloodPressure || "N/A"}
+                        {getVitalValue(viewingLog.vitals, "bloodPressure")}
                       </span>
                     </div>
                   </>
@@ -3171,20 +3123,20 @@ export default function HomePage() {
                   </span>
                 </div>
                 <div className="flex items-start gap-2">
-                  <Edit3 className="w-5 h-5 text-gray-500" />
+                  <Edit3 className="w-5 h-5 text-muted-foreground" />
                   <span>
                     <strong>Notes:</strong> {safeDisplay(viewingLog.notes)}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <CalendarIcon className="w-5 h-5 text-gray-700" />
+                  <CalendarIcon className="w-5 h-5 text-muted-foreground" />
                   <span>
                     <strong>Start:</strong>{" "}
                     {new Date(viewingLog.start_date).toLocaleString()}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-gray-700" />
+                  <Clock className="w-5 h-5 text-muted-foreground" />
                   <span>
                     <strong>End:</strong>{" "}
                     {viewingLog.end_date
@@ -3205,7 +3157,6 @@ export default function HomePage() {
             </DialogContent>
           </Dialog>
         )}
-      </motion.div>
     </>
   );
 }
