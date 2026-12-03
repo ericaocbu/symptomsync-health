@@ -372,18 +372,12 @@ export default function ProfilePage() {
           {/* Profile overview */}
           <section className="overflow-hidden rounded-[26px] border border-border bg-card shadow-sm">
             {/* Profile banner */}
-            <div className="h-28 bg-secondary sm:h-36">
-              <div className="flex h-full items-center justify-end px-6">
-                <span className="text-xs font-medium tracking-wide text-muted-foreground">
-                  PERSONAL PROFILE
-                </span>
-              </div>
+            <div className="h-25 sm:h-20">
             </div>
 
             <div className="px-6 pb-7 sm:px-9 sm:pb-9">
-              <div className="-mt-12 flex flex-col gap-5 sm:-mt-14 sm:flex-row sm:items-end sm:justify-between">
-                {/* Avatar and name */}
-                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end">
+              <div className="-mt-12 flex flex-col gap-5 sm:-mt-14 sm:flex-row sm:items-center sm:justify-between">                {/* Avatar and name */}
+                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
                   <Avatar className="h-24 w-24 border-4 border-card bg-secondary shadow-sm sm:h-28 sm:w-28">
                     {profile.avatar_url ? (
                       <AvatarImage
@@ -399,7 +393,7 @@ export default function ProfilePage() {
                     )}
                   </Avatar>
 
-                  <div className="min-w-0 pb-1">
+                  <div className="min-w-0">
                     <h2 className="max-w-full truncate text-2xl font-semibold tracking-[-0.8px] sm:text-3xl">
                       {displayName}
                     </h2>
@@ -413,7 +407,7 @@ export default function ProfilePage() {
                 <Button
                   type="button"
                   onClick={() => setEditDialogOpen(true)}
-                  className="cursor-pointer h-10 w-full rounded-full px-5 text-sm font-medium sm:mb-1 sm:w-auto"
+                  className="cursor-pointer h-10 w-full rounded-full px-5 text-sm font-medium sm:w-auto"
                 >
                   <Edit className="mr-2 h-4 w-4" />
                   Edit profile

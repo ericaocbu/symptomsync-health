@@ -1053,22 +1053,6 @@ export default function CalendarPage() {
                   in one place.
                 </p>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground">
-                  <Pill size={15} />
-                  <span className="font-medium">
-                    {medicationCount} medications
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground">
-                  <CalendarDays size={15} />
-                  <span className="font-medium">
-                    {appointmentCount} appointments
-                  </span>
-                </div>
-              </div>
             </div>
           </div>
 
