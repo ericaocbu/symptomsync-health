@@ -995,14 +995,6 @@ export default function CalendarPage() {
     return { style };
   }
 
-  const medicationCount = events.filter(
-    (event) => event.type === "medication",
-  ).length;
-
-  const appointmentCount = events.filter(
-    (event) => event.type === "appointment",
-  ).length;
-
   const calendarMessages = {
     today: "Today",
     previous: "Back",

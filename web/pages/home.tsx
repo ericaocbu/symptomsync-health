@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useCallback, useEffect, useState, useRef } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useRouter } from "next/router";
 import {
@@ -371,51 +371,18 @@ export default function HomePage() {
     setLogPage(1);
   }, [debouncedLogSearch]);
 
-  /**
-   * This function fetches all data for the user, including medications, appointments, and health logs
-   * from the database. It uses Promise.all to fetch all data concurrently to improve performance
-   *
-   * @param uid - The user ID
+    /**
+   * Fetches all records (medications, appointments, and health logs)
+   * for the user. Used to update chart data and Realtime changes.
    */
-  async function fetchAllData(uid: string) {
-    try {
-      const [medRes, apptsRes, userLogs] = await Promise.all([
-        getPaginatedMedicationRemindersByUser(uid, medPage, 30),
-        getPaginatedAppointmentRemindersByUser(uid, apptPage, 50),
-        getPaginatedHealthLogsByUser(uid, logPage, 20),
-      ]);
-
-      setMedications(medRes.data);
-      setAppointments(apptsRes.data);
-      setLogs(userLogs.data);
-      setTotalMeds(medRes.count);
-      setTotalAppointments(apptsRes.count);
-      setTotalLogs(userLogs.count);
-
-      await fetchAllRecords(uid);
-
-      setIsLoading(false);
-    } catch (err) {
-      toast.error("Error fetching data.");
-      console.error("Error fetching data:", err);
-      setIsLoading(false);
-    }
-  }
-
-  /**
-   * Fetches all records (medications, appointments, and health logs) for the user
-   * from the database. This is used to update the state when a new record is added
-   * from another device or tab.
-   *
-   * @param uid - The user ID
-   */
-  async function fetchAllRecords(uid: string) {
+  const fetchAllRecords = useCallback(async (uid: string) => {
     try {
       const [meds, appts, logs] = await Promise.all([
         getMedicationRemindersByUser(uid),
         getAppointmentRemindersByUser(uid),
         getHealthLogsByUser(uid),
       ]);
+
       setAllMedications(meds);
       setAllAppointments(appts);
       setAllLogs(logs);
@@ -423,11 +390,50 @@ export default function HomePage() {
       console.error("Error fetching all records:", err);
       toast.error("Error loading chart data.");
     }
-  }
+  }, []);
+
+  /**
+   * Fetches the current page of medications, appointments, and health logs.
+   */
+  const fetchAllData = useCallback(
+    async (uid: string) => {
+      try {
+        const [medRes, apptsRes, userLogs] = await Promise.all([
+          getPaginatedMedicationRemindersByUser(uid, medPage, 30),
+          getPaginatedAppointmentRemindersByUser(uid, apptPage, 50),
+          getPaginatedHealthLogsByUser(uid, logPage, 20),
+        ]);
+
+        setMedications(medRes.data);
+        setAppointments(apptsRes.data);
+        setLogs(userLogs.data);
+
+        setTotalMeds(medRes.count);
+        setTotalAppointments(apptsRes.count);
+        setTotalLogs(userLogs.count);
+
+        await fetchAllRecords(uid);
+
+        setIsLoading(false);
+      } catch (err) {
+        toast.error("Error fetching data.");
+        console.error("Error fetching data:", err);
+        setIsLoading(false);
+      }
+    },
+    [medPage, apptPage, logPage, fetchAllRecords],
+  );
+
+  // Keep the latest fetch function available to Realtime callbacks
+  // without recreating the subscriptions whenever pagination changes.
+  const fetchAllDataRef = useRef(fetchAllData);
+  fetchAllDataRef.current = fetchAllData;
 
   useEffect(() => {
-    if (userId) fetchAllData(userId);
-  }, [userId, medPage, apptPage, logPage]);
+    if (userId) {
+      void fetchAllData(userId);
+    }
+  }, [userId, fetchAllData]);
 
   /**
    * This function sends a broadcast message to all connected clients using the Supabase
@@ -489,7 +495,7 @@ export default function HomePage() {
             filter: `user_profile_id=eq.${user.id}`,
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .on(
@@ -501,7 +507,7 @@ export default function HomePage() {
             filter: `user_profile_id=eq.${user.id}`,
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .on(
@@ -512,7 +518,7 @@ export default function HomePage() {
             table: "medication_reminders",
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .subscribe();
@@ -529,7 +535,7 @@ export default function HomePage() {
             filter: `user_profile_id=eq.${user.id}`,
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .on(
@@ -541,7 +547,7 @@ export default function HomePage() {
             filter: `user_profile_id=eq.${user.id}`,
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .on(
@@ -552,7 +558,7 @@ export default function HomePage() {
             table: "appointment_reminders",
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .subscribe();
@@ -569,7 +575,7 @@ export default function HomePage() {
             filter: `user_profile_id=eq.${user.id}`,
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .on(
@@ -581,7 +587,7 @@ export default function HomePage() {
             filter: `user_profile_id=eq.${user.id}`,
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .on(
@@ -592,7 +598,7 @@ export default function HomePage() {
             table: "health_logs",
           },
           () => {
-            if (isMounted) fetchAllData(user.id);
+            if (isMounted) void fetchAllDataRef.current(user.id);
           },
         )
         .subscribe();
